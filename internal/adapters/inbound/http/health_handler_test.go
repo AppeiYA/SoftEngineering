@@ -47,6 +47,15 @@ func testServer(t *testing.T) *http.Server {
 	return http.NewServer(cfg, healthCheck, logger)
 }
 
+type healthEnvelope struct {
+	Data struct {
+		Status        string  `json:"status"`
+		Service       string  `json:"service"`
+		Version       string  `json:"version"`
+		UptimeSeconds float64 `json:"uptime_seconds"`
+	} `json:"data"`
+}
+
 func TestHealthCheckEndpoint(t *testing.T) {
 	server := testServer(t)
 
@@ -67,26 +76,52 @@ func TestHealthCheckEndpoint(t *testing.T) {
 		t.Fatal("X-Request-Id header is empty")
 	}
 
-	var body struct {
-		Status        string  `json:"status"`
-		Service       string  `json:"service"`
-		Version       string  `json:"version"`
-		UptimeSeconds float64 `json:"uptime_seconds"`
-	}
+	var body healthEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
 
-	if body.Status != "up" {
-		t.Errorf("status = %q, want %q", body.Status, "up")
+	if body.Data.Status != "up" {
+		t.Errorf("status = %q, want %q", body.Data.Status, "up")
 	}
-	if body.Service != "test-service" {
-		t.Errorf("service = %q, want %q", body.Service, "test-service")
+	if body.Data.Service != "test-service" {
+		t.Errorf("service = %q, want %q", body.Data.Service, "test-service")
 	}
-	if body.Version != "test" {
-		t.Errorf("version = %q, want %q", body.Version, "test")
+	if body.Data.Version != "test" {
+		t.Errorf("version = %q, want %q", body.Data.Version, "test")
 	}
-	if body.UptimeSeconds != 7200 {
-		t.Errorf("uptime_seconds = %v, want 7200", body.UptimeSeconds)
+	if body.Data.UptimeSeconds != 7200 {
+		t.Errorf("uptime_seconds = %v, want 7200", body.Data.UptimeSeconds)
+	}
+}
+
+func TestNotFoundUsesErrorEnvelope(t *testing.T) {
+	server := testServer(t)
+
+	req := httptest.NewRequest(nethttp.MethodGet, "/missing", nil)
+	resp, err := server.App().Test(req)
+	if err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != nethttp.StatusNotFound {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, nethttp.StatusNotFound)
+	}
+
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Error.Code != "not_found" {
+		t.Errorf("error code = %q, want %q", body.Error.Code, "not_found")
+	}
+	if body.Error.Message == "" {
+		t.Error("error message is empty")
 	}
 }

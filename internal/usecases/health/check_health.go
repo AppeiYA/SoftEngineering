@@ -1,14 +1,18 @@
-// Package health holds the application operations about service health.
+// Package health holds the application operation that reports service health.
+//
+// Health is an operational concern. This package holds no domain entity. If
+// the report must include dependency checks later, add an outbound port such
+// as a Pinger and inject it here.
 package health
 
 import (
 	"context"
-	"fmt"
+	"strings"
 	"time"
 
-	domainhealth "github.com/seplatform/backend/internal/domain/health"
 	"github.com/seplatform/backend/internal/ports/inbound"
 	"github.com/seplatform/backend/internal/ports/outbound"
+	"github.com/seplatform/backend/internal/shared/customerrors"
 )
 
 // ServiceHealth implements the inbound HealthCheck port.
@@ -40,13 +44,29 @@ func NewServiceHealth(
 	}
 }
 
-// Check builds a health report from the domain rules.
-func (s *ServiceHealth) Check(ctx context.Context) (domainhealth.Report, error) {
-	report, err := domainhealth.NewReport(s.service, s.version, s.startedAt, s.clock())
-	if err != nil {
-		return domainhealth.Report{}, fmt.Errorf("build health report: %w", err)
+// Check builds a health report.
+func (s *ServiceHealth) Check(ctx context.Context) (inbound.HealthReport, error) {
+	service := strings.TrimSpace(s.service)
+	if service == "" {
+		return inbound.HealthReport{}, customerrors.Internal("health_no_service_name", "service name is empty")
 	}
 
-	s.logger.Debug(ctx, "health checked", "status", string(report.Status), "uptime_ms", report.Uptime().Milliseconds())
+	checkedAt := s.clock()
+	if checkedAt.Before(s.startedAt) {
+		return inbound.HealthReport{}, customerrors.Internal("health_invalid_time", "check time is before start time")
+	}
+
+	report := inbound.HealthReport{
+		Status:    inbound.HealthStatusUp,
+		Service:   service,
+		Version:   s.version,
+		StartedAt: s.startedAt,
+		CheckedAt: checkedAt,
+	}
+
+	s.logger.Debug(ctx, "health checked",
+		"status", string(report.Status),
+		"uptime_ms", report.Uptime().Milliseconds(),
+	)
 	return report, nil
 }

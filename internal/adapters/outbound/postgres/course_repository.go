@@ -1,0 +1,442 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/seplatform/backend/internal/domain/chapter"
+	domaincourse "github.com/seplatform/backend/internal/domain/course"
+	"github.com/seplatform/backend/internal/ports/outbound"
+)
+
+// CourseRepository is the PostgreSQL implementation of
+// outbound.CourseRepository.
+//
+// A course and its chapters live in two tables. Every write covers both tables
+// in one transaction, and every read runs in one read-only REPEATABLE READ
+// transaction, so the two queries of one load see the same snapshot.
+//
+// Update keeps the row only while its version still matches the loaded
+// version. A mismatch returns outbound.ErrCourseConflict and rolls back the
+// whole transaction, chapter rows included.
+type CourseRepository struct {
+	pool *pgxpool.Pool
+}
+
+var _ outbound.CourseRepository = (*CourseRepository)(nil)
+
+// NewCourseRepository builds the adapter around an open pool.
+func NewCourseRepository(pool *pgxpool.Pool) *CourseRepository {
+	return &CourseRepository{pool: pool}
+}
+
+const insertCourseSQL = `
+INSERT INTO courses (id, title, summary, status, version, created_at, updated_at)
+VALUES ($1, $2, $3, $4, 1, $5, $6)`
+
+const updateCourseSQL = `
+UPDATE courses
+   SET title = $2, summary = $3, status = $4, updated_at = $5, version = version + 1
+ WHERE id = $1 AND version = $6`
+
+const courseExistsSQL = `SELECT EXISTS (SELECT 1 FROM courses WHERE id = $1)`
+
+const deleteChaptersSQL = `DELETE FROM course_chapters WHERE course_id = $1`
+
+const insertChapterSQL = `
+INSERT INTO course_chapters (course_id, id, title, position, status, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)`
+
+const selectCourseSQL = `
+SELECT id, title, summary, status, version, created_at, updated_at
+  FROM courses
+ WHERE id = $1`
+
+const selectCoursePageSQL = `
+SELECT id, title, summary, status, version, created_at, updated_at
+  FROM courses
+ ORDER BY created_at DESC, id
+ LIMIT $1 OFFSET $2`
+
+const countCoursesSQL = `SELECT count(*) FROM courses`
+
+const selectChaptersSQL = `
+SELECT id, title, position, status, created_at, updated_at
+  FROM course_chapters
+ WHERE course_id = $1
+ ORDER BY position`
+
+const selectChaptersPageSQL = `
+SELECT course_id, id, title, position, status, created_at, updated_at
+  FROM course_chapters
+ WHERE course_id = ANY($1)
+ ORDER BY course_id, position`
+
+// Create inserts the course and every chapter in one transaction. The stored
+// version starts at 1.
+func (r *CourseRepository) Create(ctx context.Context, c *domaincourse.Course) error {
+	if c == nil {
+		return errors.New("postgres: create needs a course")
+	}
+
+	return r.writeTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, insertCourseSQL,
+			c.ID().String(),
+			c.Title().String(),
+			c.Summary().String(),
+			string(c.Status()),
+			c.CreatedAt(),
+			c.UpdatedAt(),
+		)
+		if err != nil {
+			return fmt.Errorf("postgres: insert course %q: %w", c.ID().String(), err)
+		}
+		return insertChapters(ctx, tx, c)
+	})
+}
+
+// Update replaces the course and its chapters in one transaction, but only
+// while the stored version equals stored.Version. A missing course returns
+// outbound.ErrCourseNotFound; a newer stored version returns
+// outbound.ErrCourseConflict and leaves the stored rows unchanged.
+func (r *CourseRepository) Update(ctx context.Context, stored outbound.StoredCourse) error {
+	if stored.Course == nil {
+		return errors.New("postgres: update needs a course")
+	}
+	if stored.Version < 1 {
+		return fmt.Errorf("postgres: update needs a loaded version, got %d", stored.Version)
+	}
+
+	c := stored.Course
+	id := c.ID().String()
+
+	return r.writeTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, updateCourseSQL,
+			id,
+			c.Title().String(),
+			c.Summary().String(),
+			string(c.Status()),
+			c.UpdatedAt(),
+			stored.Version,
+		)
+		if err != nil {
+			return fmt.Errorf("postgres: update course %q: %w", id, err)
+		}
+		if tag.RowsAffected() == 0 {
+			var exists bool
+			if err := tx.QueryRow(ctx, courseExistsSQL, id).Scan(&exists); err != nil {
+				return fmt.Errorf("postgres: check course %q: %w", id, err)
+			}
+			if !exists {
+				return outbound.ErrCourseNotFound
+			}
+			return outbound.ErrCourseConflict
+		}
+
+		if _, err := tx.Exec(ctx, deleteChaptersSQL, id); err != nil {
+			return fmt.Errorf("postgres: delete chapters of %q: %w", id, err)
+		}
+		return insertChapters(ctx, tx, c)
+	})
+}
+
+// FindByID loads the course and its chapters from one snapshot.
+func (r *CourseRepository) FindByID(ctx context.Context, id domaincourse.ID) (outbound.StoredCourse, error) {
+	var stored outbound.StoredCourse
+
+	err := r.readTx(ctx, func(tx pgx.Tx) error {
+		row, err := scanCourse(tx.QueryRow(ctx, selectCourseSQL, id.String()))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return outbound.ErrCourseNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("postgres: select course %q: %w", id.String(), err)
+		}
+
+		chapters, err := queryChapters(ctx, tx, id.String())
+		if err != nil {
+			return err
+		}
+		c, err := buildCourse(row, chapters)
+		if err != nil {
+			return err
+		}
+
+		stored = outbound.StoredCourse{Course: c, Version: row.version}
+		return nil
+	})
+	if err != nil {
+		return outbound.StoredCourse{}, err
+	}
+	return stored, nil
+}
+
+// List loads one page of courses, newest first, and the total count from the
+// same snapshot. Chapters are read in one extra query for the whole page and
+// grouped in Go, so a page costs three queries whatever its size.
+func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilter) ([]*domaincourse.Course, int, error) {
+	if filter.Limit < 1 {
+		return nil, 0, fmt.Errorf("postgres: list limit must be positive, got %d", filter.Limit)
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+
+	items := make([]*domaincourse.Course, 0, filter.Limit)
+	total := 0
+
+	err := r.readTx(ctx, func(tx pgx.Tx) error {
+		page, err := queryCoursePage(ctx, tx, filter)
+		if err != nil {
+			return err
+		}
+
+		if err := tx.QueryRow(ctx, countCoursesSQL).Scan(&total); err != nil {
+			return fmt.Errorf("postgres: count courses: %w", err)
+		}
+
+		ids := make([]string, 0, len(page))
+		for _, row := range page {
+			ids = append(ids, row.id)
+		}
+
+		byCourse, err := queryChaptersForCourses(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+
+		for _, row := range page {
+			c, err := buildCourse(row, byCourse[row.id])
+			if err != nil {
+				return err
+			}
+			items = append(items, c)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// writeTx runs fn in a read-write transaction. A failure rolls back every
+// change, so a refused version check never leaves a half-written aggregate.
+func (r *CourseRepository) writeTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: begin transaction: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres: commit transaction: %w", err)
+	}
+	return nil
+}
+
+// readTx runs fn in a read-only REPEATABLE READ transaction, so several
+// queries of one load read the same snapshot.
+func (r *CourseRepository) readTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return fmt.Errorf("postgres: begin read transaction: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres: commit read transaction: %w", err)
+	}
+	return nil
+}
+
+func insertChapters(ctx context.Context, tx pgx.Tx, c *domaincourse.Course) error {
+	for _, ch := range c.Chapters() {
+		_, err := tx.Exec(ctx, insertChapterSQL,
+			c.ID().String(),
+			ch.ID().String(),
+			ch.Title().String(),
+			ch.Position().Int(),
+			string(ch.Status()),
+			ch.CreatedAt(),
+			ch.UpdatedAt(),
+		)
+		if err != nil {
+			return fmt.Errorf("postgres: insert chapter %q: %w", ch.ID().String(), err)
+		}
+	}
+	return nil
+}
+
+// courseRow is one row of the courses table, before it becomes an aggregate.
+type courseRow struct {
+	id        string
+	title     string
+	summary   string
+	status    string
+	version   int64
+	createdAt time.Time
+	updatedAt time.Time
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanCourse(row rowScanner) (courseRow, error) {
+	var r courseRow
+	err := row.Scan(&r.id, &r.title, &r.summary, &r.status, &r.version, &r.createdAt, &r.updatedAt)
+	return r, err
+}
+
+func queryCoursePage(ctx context.Context, tx pgx.Tx, filter outbound.CourseFilter) ([]courseRow, error) {
+	rows, err := tx.Query(ctx, selectCoursePageSQL, filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: select course page: %w", err)
+	}
+	defer rows.Close()
+
+	page := make([]courseRow, 0, filter.Limit)
+	for rows.Next() {
+		row, err := scanCourse(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: scan course row: %w", err)
+		}
+		page = append(page, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read course page: %w", err)
+	}
+	return page, nil
+}
+
+func queryChapters(ctx context.Context, tx pgx.Tx, courseID string) ([]chapter.Chapter, error) {
+	rows, err := tx.Query(ctx, selectChaptersSQL, courseID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: select chapters of %q: %w", courseID, err)
+	}
+	defer rows.Close()
+
+	chapters := make([]chapter.Chapter, 0, 8)
+	for rows.Next() {
+		var (
+			id        string
+			title     string
+			position  int
+			status    string
+			createdAt time.Time
+			updatedAt time.Time
+		)
+		if err := rows.Scan(&id, &title, &position, &status, &createdAt, &updatedAt); err != nil {
+			return nil, fmt.Errorf("postgres: scan chapter of %q: %w", courseID, err)
+		}
+		ch, err := buildChapter(courseID, id, title, position, status, createdAt, updatedAt)
+		if err != nil {
+			return nil, err
+		}
+		chapters = append(chapters, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read chapters of %q: %w", courseID, err)
+	}
+	return chapters, nil
+}
+
+func queryChaptersForCourses(ctx context.Context, tx pgx.Tx, courseIDs []string) (map[string][]chapter.Chapter, error) {
+	byCourse := make(map[string][]chapter.Chapter, len(courseIDs))
+	if len(courseIDs) == 0 {
+		return byCourse, nil
+	}
+
+	rows, err := tx.Query(ctx, selectChaptersPageSQL, courseIDs)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: select chapters of %d courses: %w", len(courseIDs), err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			courseID  string
+			id        string
+			title     string
+			position  int
+			status    string
+			createdAt time.Time
+			updatedAt time.Time
+		)
+		if err := rows.Scan(&courseID, &id, &title, &position, &status, &createdAt, &updatedAt); err != nil {
+			return nil, fmt.Errorf("postgres: scan chapter row: %w", err)
+		}
+		ch, err := buildChapter(courseID, id, title, position, status, createdAt, updatedAt)
+		if err != nil {
+			return nil, err
+		}
+		byCourse[courseID] = append(byCourse[courseID], ch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read chapter rows: %w", err)
+	}
+	return byCourse, nil
+}
+
+// buildCourse turns stored rows back into an aggregate through Restore, so
+// every domain rule is checked again on the way in.
+func buildCourse(row courseRow, chapters []chapter.Chapter) (*domaincourse.Course, error) {
+	id, err := domaincourse.NewID(row.id)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: course %q: %w", row.id, err)
+	}
+	title, err := domaincourse.NewTitle(row.title)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: course %q: %w", row.id, err)
+	}
+	summary, err := domaincourse.NewSummary(row.summary)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: course %q: %w", row.id, err)
+	}
+
+	c, err := domaincourse.Restore(id, title, summary, domaincourse.Status(row.status), chapters, row.createdAt, row.updatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: course %q: %w", row.id, err)
+	}
+	return c, nil
+}
+
+func buildChapter(courseID, rawID, rawTitle string, position int, status string, createdAt, updatedAt time.Time) (chapter.Chapter, error) {
+	id, err := chapter.NewID(rawID)
+	if err != nil {
+		return chapter.Chapter{}, fmt.Errorf("postgres: course %q chapter %q: %w", courseID, rawID, err)
+	}
+	title, err := chapter.NewTitle(rawTitle)
+	if err != nil {
+		return chapter.Chapter{}, fmt.Errorf("postgres: course %q chapter %q: %w", courseID, rawID, err)
+	}
+	place, err := chapter.NewPosition(position)
+	if err != nil {
+		return chapter.Chapter{}, fmt.Errorf("postgres: course %q chapter %q: %w", courseID, rawID, err)
+	}
+
+	ch, err := chapter.Restore(id, title, place, chapter.Status(status), createdAt, updatedAt)
+	if err != nil {
+		return chapter.Chapter{}, fmt.Errorf("postgres: course %q chapter %q: %w", courseID, rawID, err)
+	}
+	return ch, nil
+}

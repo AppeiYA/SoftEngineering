@@ -1,26 +1,23 @@
 package http
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
-	domainhealth "github.com/seplatform/backend/internal/domain/health"
 	"github.com/seplatform/backend/internal/ports/inbound"
-	"github.com/seplatform/backend/internal/ports/outbound"
+	"github.com/seplatform/backend/internal/shared/response"
 )
 
 // HealthHandler answers health requests. It only translates between HTTP and
-// the use case.
+// the use case. The JSON tags stay here, inside the adapter.
 type HealthHandler struct {
 	healthCheck inbound.HealthCheck
-	logger      outbound.Logger
 }
 
 // NewHealthHandler builds the handler from its port.
-func NewHealthHandler(healthCheck inbound.HealthCheck, logger outbound.Logger) *HealthHandler {
-	return &HealthHandler{healthCheck: healthCheck, logger: logger}
+func NewHealthHandler(healthCheck inbound.HealthCheck) *HealthHandler {
+	return &HealthHandler{healthCheck: healthCheck}
 }
 
 type healthResponse struct {
@@ -36,15 +33,15 @@ type healthResponse struct {
 func (h *HealthHandler) Check(c fiber.Ctx) error {
 	report, err := h.healthCheck.Check(c.Context())
 	if err != nil {
-		return fmt.Errorf("check health: %w", err)
+		return err
 	}
 
 	status := fiber.StatusOK
-	if report.Status == domainhealth.StatusDown {
+	if report.Status == inbound.HealthStatusDown {
 		status = fiber.StatusServiceUnavailable
 	}
 
-	return c.Status(status).JSON(healthResponse{
+	return response.JSON(c, status, healthResponse{
 		Status:        string(report.Status),
 		Service:       report.Service,
 		Version:       report.Version,

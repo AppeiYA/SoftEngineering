@@ -1,0 +1,122 @@
+package inbound
+
+import "time"
+
+// The models in this file are the input and output of the course use cases.
+// They are plain data: strings, numbers and times. They hold no domain
+// entity, no JSON tag and no database tag. Inbound adapters map their own
+// transport format to and from these models.
+
+// CreateCourseInput starts a new draft course.
+type CreateCourseInput struct {
+	Title   string
+	Summary string
+}
+
+// ListCoursesInput asks for one page of courses. A page number below 1 and a
+// page size of 0 use the application defaults.
+type ListCoursesInput struct {
+	Page     int
+	PageSize int
+}
+
+// GetCourseInput asks for one course.
+type GetCourseInput struct {
+	CourseID string
+}
+
+// UpdateCourseDetailsInput changes the title and the summary of a course.
+// A nil field keeps the current value. At least one field must be set.
+type UpdateCourseDetailsInput struct {
+	CourseID string
+	Title    *string
+	Summary  *string
+}
+
+// AddChapterInput appends a draft chapter to a draft course.
+type AddChapterInput struct {
+	CourseID string
+	Title    string
+}
+
+// RenameChapterInput changes one chapter title.
+type RenameChapterInput struct {
+	CourseID  string
+	ChapterID string
+	Title     string
+}
+
+// MoveChapterInput moves one chapter to a new position in its course.
+type MoveChapterInput struct {
+	CourseID  string
+	ChapterID string
+	Position  int
+}
+
+// RemoveChapterInput deletes one chapter from a draft course.
+type RemoveChapterInput struct {
+	CourseID  string
+	ChapterID string
+}
+
+// PublishChapterInput publishes one chapter.
+type PublishChapterInput struct {
+	CourseID  string
+	ChapterID string
+}
+
+// UnpublishChapterInput returns one chapter to draft.
+type UnpublishChapterInput struct {
+	CourseID  string
+	ChapterID string
+}
+
+// PublishCourseInput publishes one course.
+type PublishCourseInput struct {
+	CourseID string
+}
+
+// UnpublishCourseInput returns one course to draft.
+type UnpublishCourseInput struct {
+	CourseID string
+}
+
+// ChapterView is one chapter as the client sees it.
+type ChapterView struct {
+	ID        string
+	Title     string
+	Position  int
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// CourseDetailView is one course with all of its chapters, in course order.
+type CourseDetailView struct {
+	ID        string
+	Title     string
+	Summary   string
+	Status    string
+	Chapters  []ChapterView
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// CourseListItem is one row of a course list. It holds no chapter list.
+type CourseListItem struct {
+	ID           string
+	Title        string
+	Summary      string
+	Status       string
+	ChapterCount int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// CourseList is one page of courses.
+type CourseList struct {
+	Items    []CourseListItem
+	Total    int
+	Page     int
+	PageSize int
+}

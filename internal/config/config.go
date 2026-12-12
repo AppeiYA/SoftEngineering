@@ -33,6 +33,16 @@ type Config struct {
 	Version     string
 	HTTP        HTTP
 	Log         Log
+	Database    Database
+}
+
+// Database holds the PostgreSQL settings. URL is empty when the database is
+// not configured; commands that need a database reject an empty URL.
+type Database struct {
+	URL            string
+	MaxConns       int
+	MinConns       int
+	ConnectTimeout time.Duration
 }
 
 // HTTP holds the HTTP server settings.
@@ -98,6 +108,25 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("config: LOG_FORMAT %q is not one of json, text", logFormat)
 	}
 
+	dbMaxConns, err := readInt("DB_MAX_CONNS", 10)
+	if err != nil {
+		return Config{}, err
+	}
+	dbMinConns, err := readInt("DB_MIN_CONNS", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if dbMaxConns < 1 {
+		return Config{}, fmt.Errorf("config: DB_MAX_CONNS must be greater than zero")
+	}
+	if dbMinConns < 0 || dbMinConns > dbMaxConns {
+		return Config{}, fmt.Errorf("config: DB_MIN_CONNS must be between zero and DB_MAX_CONNS")
+	}
+	dbConnectTimeout, err := readDuration("DB_CONNECT_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		Env:         env,
 		ServiceName: readString("APP_NAME", "seplatform-api"),
@@ -113,6 +142,12 @@ func Load() (Config, error) {
 		Log: Log{
 			Level: logLevel,
 			JSON:  logFormat == "json",
+		},
+		Database: Database{
+			URL:            readString("DATABASE_URL", ""),
+			MaxConns:       dbMaxConns,
+			MinConns:       dbMinConns,
+			ConnectTimeout: dbConnectTimeout,
 		},
 	}, nil
 }

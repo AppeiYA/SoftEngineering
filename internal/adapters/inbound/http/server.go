@@ -15,6 +15,8 @@ import (
 	"github.com/seplatform/backend/internal/config"
 	"github.com/seplatform/backend/internal/ports/inbound"
 	"github.com/seplatform/backend/internal/ports/outbound"
+	"github.com/seplatform/backend/internal/shared/customerrors"
+	"github.com/seplatform/backend/internal/shared/response"
 )
 
 // Server is the HTTP server of the application.
@@ -42,7 +44,7 @@ func NewServer(cfg config.Config, healthCheck inbound.HealthCheck, logger outbou
 	server.app.Use(recover.New(recover.Config{EnableStackTrace: cfg.Env == config.Development}))
 	server.app.Use(requestLogger(logger))
 
-	server.registerRoutes(NewHealthHandler(healthCheck, logger))
+	server.registerRoutes(NewHealthHandler(healthCheck))
 	return server
 }
 
@@ -64,19 +66,13 @@ func (s *Server) Listen(addr string, ctx context.Context) error {
 	return nil
 }
 
-// handleError turns errors into JSON responses. Unknown errors stay private
-// and are logged.
+// handleError turns errors into the standard error response. Unknown errors
+// keep a private message and are logged.
 func (s *Server) handleError(c fiber.Ctx, err error) error {
-	status := fiber.StatusInternalServerError
-	message := "internal server error"
-
 	var fiberErr *fiber.Error
-	if errors.As(err, &fiberErr) {
-		status = fiberErr.Code
-		message = fiberErr.Message
-	} else {
+	if !errors.As(err, &fiberErr) && customerrors.IsInternal(err) {
 		s.logger.Error(c.Context(), "unhandled request error", "error", err.Error())
 	}
 
-	return c.Status(status).JSON(errorResponse{Error: message})
+	return response.Error(c, err)
 }

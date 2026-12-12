@@ -8,10 +8,6 @@ import (
 	"github.com/seplatform/backend/internal/ports/outbound"
 )
 
-type errorResponse struct {
-	Error string `json:"error"`
-}
-
 // requestLogger writes one structured record per request.
 func requestLogger(logger outbound.Logger) fiber.Handler {
 	return func(c fiber.Ctx) error {
