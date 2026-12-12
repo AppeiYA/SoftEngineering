@@ -1,0 +1,162 @@
+// Package config reads the application configuration from environment
+// variables. It applies defaults and rejects invalid values.
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Environment is the deployment environment.
+type Environment string
+
+const (
+	Development Environment = "development"
+	Production  Environment = "production"
+	Test        Environment = "test"
+)
+
+// Valid reports whether the environment is known.
+func (e Environment) Valid() bool {
+	return e == Development || e == Production || e == Test
+}
+
+// Config is the complete application configuration.
+type Config struct {
+	Env         Environment
+	ServiceName string
+	Version     string
+	HTTP        HTTP
+	Log         Log
+}
+
+// HTTP holds the HTTP server settings.
+type HTTP struct {
+	Host         string
+	Port         string
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+	BodyLimit    int
+}
+
+// Address is the host:port the server listens on.
+func (h HTTP) Address() string {
+	return net.JoinHostPort(h.Host, h.Port)
+}
+
+// Log holds the logging settings.
+type Log struct {
+	Level slog.Level
+	JSON  bool
+}
+
+// Load reads the environment and returns a validated configuration.
+func Load() (Config, error) {
+	env := Environment(readString("APP_ENV", string(Development)))
+	if !env.Valid() {
+		return Config{}, fmt.Errorf("config: APP_ENV %q is not one of development, production, test", env)
+	}
+
+	port := readString("HTTP_PORT", "8080")
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return Config{}, fmt.Errorf("config: HTTP_PORT %q is not a valid port", port)
+	}
+
+	readTimeout, err := readDuration("HTTP_READ_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	writeTimeout, err := readDuration("HTTP_WRITE_TIMEOUT", 15*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	idleTimeout, err := readDuration("HTTP_IDLE_TIMEOUT", 60*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+
+	bodyLimit, err := readInt("HTTP_BODY_LIMIT", 4<<20)
+	if err != nil {
+		return Config{}, err
+	}
+	if bodyLimit < 1 {
+		return Config{}, fmt.Errorf("config: HTTP_BODY_LIMIT must be greater than zero")
+	}
+
+	logLevel, err := readLogLevel("LOG_LEVEL", slog.LevelInfo)
+	if err != nil {
+		return Config{}, err
+	}
+	logFormat := strings.ToLower(readString("LOG_FORMAT", "json"))
+	if logFormat != "json" && logFormat != "text" {
+		return Config{}, fmt.Errorf("config: LOG_FORMAT %q is not one of json, text", logFormat)
+	}
+
+	return Config{
+		Env:         env,
+		ServiceName: readString("APP_NAME", "seplatform-api"),
+		Version:     readString("APP_VERSION", "dev"),
+		HTTP: HTTP{
+			Host:         readString("HTTP_HOST", "0.0.0.0"),
+			Port:         port,
+			ReadTimeout:  readTimeout,
+			WriteTimeout: writeTimeout,
+			IdleTimeout:  idleTimeout,
+			BodyLimit:    bodyLimit,
+		},
+		Log: Log{
+			Level: logLevel,
+			JSON:  logFormat == "json",
+		},
+	}, nil
+}
+
+func readString(key, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func readDuration(key string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s %q is not a duration such as 10s: %w", key, raw, err)
+	}
+	return d, nil
+}
+
+func readInt(key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s %q is not a number: %w", key, raw, err)
+	}
+	return n, nil
+}
+
+func readLogLevel(key string, fallback slog.Level) (slog.Level, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(raw)); err != nil {
+		return 0, fmt.Errorf("config: %s %q is not one of debug, info, warn, error", key, raw)
+	}
+	return level, nil
+}
