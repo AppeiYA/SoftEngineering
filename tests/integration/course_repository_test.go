@@ -1,18 +1,13 @@
-package postgres_test
+package integration_test
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -21,83 +16,16 @@ import (
 	domaincourse "github.com/seplatform/backend/internal/domain/course"
 	"github.com/seplatform/backend/internal/ports/outbound"
 	"github.com/seplatform/backend/internal/shared/customerrors"
-	"github.com/seplatform/backend/migrations"
 )
 
-// These tests need a real PostgreSQL server. Set TEST_DATABASE_URL to a
-// database that may be emptied, for example:
-//
-//	TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/seplatform_test?sslmode=disable' go test ./internal/adapters/outbound/postgres
-//
-// Without the variable every test in this file is skipped, so a machine
-// without a database still gets a green run.
+// These tests run against a real PostgreSQL container started by TestMain.
 
 var testBase = time.Date(2026, time.December, 12, 10, 0, 0, 0, time.UTC)
 
-var (
-	migrateOnce sync.Once
-	migrateErr  error
-)
-
 func testDB(t *testing.T) (*postgres.CourseRepository, *pgxpool.Pool) {
 	t.Helper()
-
-	url := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
-	if url == "" {
-		t.Skip("set TEST_DATABASE_URL to run the PostgreSQL integration tests")
-	}
-
-	migrateOnce.Do(func() {
-		migrateErr = applyMigrations(url)
-	})
-	if migrateErr != nil {
-		t.Fatalf("apply migrations: %v", migrateErr)
-	}
-
-	ctx := context.Background()
-	pool, err := postgres.OpenPool(ctx, url, 4, 0, 5*time.Second)
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	t.Cleanup(pool.Close)
-
-	if _, err := pool.Exec(ctx, "TRUNCATE course_chapters, courses CASCADE"); err != nil {
-		t.Fatalf("truncate tables: %v", err)
-	}
-
+	pool := newTestPool(t)
 	return postgres.NewCourseRepository(pool), pool
-}
-
-func applyMigrations(url string) error {
-	source, err := iofs.New(migrations.FS, ".")
-	if err != nil {
-		return fmt.Errorf("read embedded migrations: %w", err)
-	}
-
-	m, err := migrate.NewWithSourceInstance("iofs", source, migrateURL(url))
-	if err != nil {
-		return fmt.Errorf("open migrations: %w", err)
-	}
-	defer func() {
-		_, _ = m.Close()
-	}()
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return err
-	}
-	return nil
-}
-
-// migrateURL points the migration driver at the pgx5 URL scheme.
-func migrateURL(url string) string {
-	switch {
-	case strings.HasPrefix(url, "postgres://"):
-		return "pgx5://" + strings.TrimPrefix(url, "postgres://")
-	case strings.HasPrefix(url, "postgresql://"):
-		return "pgx5://" + strings.TrimPrefix(url, "postgresql://")
-	default:
-		return url
-	}
 }
 
 func mustCourseID(t *testing.T, raw string) domaincourse.ID {

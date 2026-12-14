@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/seplatform/backend/internal/domain/chapter"
 	domaincourse "github.com/seplatform/backend/internal/domain/course"
@@ -25,14 +24,14 @@ import (
 // version. A mismatch returns outbound.ErrCourseConflict and rolls back the
 // whole transaction, chapter rows included.
 type CourseRepository struct {
-	pool *pgxpool.Pool
+	db DB
 }
 
 var _ outbound.CourseRepository = (*CourseRepository)(nil)
 
-// NewCourseRepository builds the adapter around an open pool.
-func NewCourseRepository(pool *pgxpool.Pool) *CourseRepository {
-	return &CourseRepository{pool: pool}
+// NewCourseRepository builds the adapter around a database handle.
+func NewCourseRepository(db DB) *CourseRepository {
+	return &CourseRepository{db: db}
 }
 
 const insertCourseSQL = `
@@ -228,7 +227,7 @@ func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilte
 // writeTx runs fn in a read-write transaction. A failure rolls back every
 // change, so a refused version check never leaves a half-written aggregate.
 func (r *CourseRepository) writeTx(ctx context.Context, fn func(pgx.Tx) error) error {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("postgres: begin transaction: %w", err)
 	}
@@ -248,7 +247,7 @@ func (r *CourseRepository) writeTx(ctx context.Context, fn func(pgx.Tx) error) e
 // readTx runs fn in a read-only REPEATABLE READ transaction, so several
 // queries of one load read the same snapshot.
 func (r *CourseRepository) readTx(ctx context.Context, fn func(pgx.Tx) error) error {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
 	})
