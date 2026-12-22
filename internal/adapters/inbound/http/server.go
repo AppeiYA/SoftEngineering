@@ -19,15 +19,41 @@ import (
 	"github.com/seplatform/backend/internal/shared/response"
 )
 
+// Dependencies holds everything the HTTP adapter needs to serve requests.
+type Dependencies struct {
+	Health    inbound.HealthCheck
+	Readiness inbound.ReadinessChecker
+	Courses   *CourseHandler
+	Logger    outbound.Logger
+
+	// AllowDevelopmentRoutes registers the unauthenticated Course routes in a
+	// non-development environment. Tests set it to exercise the development
+	// route set. cmd/api never sets it.
+	AllowDevelopmentRoutes bool
+}
+
 // Server is the HTTP server of the application.
 type Server struct {
 	app    *fiber.App
+	env    config.Environment
 	logger outbound.Logger
 }
 
-// NewServer builds the Fiber app and its routes.
-func NewServer(cfg config.Config, healthCheck inbound.HealthCheck, logger outbound.Logger) *Server {
-	server := &Server{logger: logger}
+// NewServer builds the Fiber app and its routes. It returns an error when a
+// required dependency is missing or when the environment guard refuses to
+// expose routes without authentication.
+func NewServer(cfg config.Config, deps Dependencies) (*Server, error) {
+	if deps.Logger == nil {
+		return nil, fmt.Errorf("http: logger is required")
+	}
+	if deps.Health == nil {
+		return nil, fmt.Errorf("http: health check is required")
+	}
+	if deps.Readiness == nil {
+		return nil, fmt.Errorf("http: readiness checker is required")
+	}
+
+	server := &Server{env: cfg.Env, logger: deps.Logger}
 
 	server.app = fiber.New(fiber.Config{
 		AppName:       cfg.ServiceName,
@@ -42,10 +68,12 @@ func NewServer(cfg config.Config, healthCheck inbound.HealthCheck, logger outbou
 
 	server.app.Use(requestid.New())
 	server.app.Use(recover.New(recover.Config{EnableStackTrace: cfg.Env == config.Development}))
-	server.app.Use(requestLogger(logger))
+	server.app.Use(requestLogger(deps.Logger))
 
-	server.registerRoutes(NewHealthHandler(healthCheck))
-	return server
+	if err := server.registerRoutes(deps); err != nil {
+		return nil, err
+	}
+	return server, nil
 }
 
 // App returns the Fiber app. Tests use it with app.Test.

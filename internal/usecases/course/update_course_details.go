@@ -54,6 +54,9 @@ func (u *UpdateCourseDetails) UpdateDetails(ctx context.Context, in inbound.Upda
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
+	if err := checkExpectedVersion(stored, in.ExpectedVersion); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	c := stored.Course
 
 	now := changeTime(u.clock)
@@ -71,5 +74,5 @@ func (u *UpdateCourseDetails) UpdateDetails(ctx context.Context, in inbound.Upda
 	if err := saveCourse(ctx, u.repo, stored); err != nil {
 		return inbound.CourseDetailView{}, err
 	}
-	return detailView(c), nil
+	return detailView(c, stored.Version+1), nil
 }
