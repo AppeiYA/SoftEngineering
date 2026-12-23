@@ -185,10 +185,11 @@ func newCourseTestServer(t *testing.T, f *fakeCoursePorts, env config.Environmen
 	t.Helper()
 
 	deps := http.Dependencies{
-		Health:    testHealthCheck(),
-		Readiness: healthusecase.NewServiceReadiness(&fakePinger{}),
-		Courses:   newTestCourseHandler(t, f),
-		Logger:    testLogger(),
+		Health:        testHealthCheck(),
+		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Courses:       newTestCourseHandler(t, f),
+		Logger:        testLogger(),
 	}
 	if env != config.Development {
 		deps.AllowDevelopmentRoutes = true
@@ -788,10 +789,11 @@ func TestProductionStartupFailsWithoutAuthentication(t *testing.T) {
 	handler := newTestCourseHandler(t, newFakeCoursePorts())
 
 	server, err := http.NewServer(testConfig(config.Production), http.Dependencies{
-		Health:    testHealthCheck(),
-		Readiness: healthusecase.NewServiceReadiness(&fakePinger{}),
-		Courses:   handler,
-		Logger:    testLogger(),
+		Health:        testHealthCheck(),
+		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Courses:       handler,
+		Logger:        testLogger(),
 	})
 	if err == nil {
 		t.Fatal("expected production startup to fail without an authentication adapter, got nil")
@@ -812,10 +814,11 @@ func TestNonDevelopmentRejectsUnprotectedCourseRoutes(t *testing.T) {
 	handler := newTestCourseHandler(t, newFakeCoursePorts())
 
 	_, err := http.NewServer(testConfig(config.Test), http.Dependencies{
-		Health:    testHealthCheck(),
-		Readiness: healthusecase.NewServiceReadiness(&fakePinger{}),
-		Courses:   handler,
-		Logger:    testLogger(),
+		Health:        testHealthCheck(),
+		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Courses:       handler,
+		Logger:        testLogger(),
 	})
 	if err == nil {
 		t.Fatal("expected startup to fail when course routes would be exposed without authentication")
@@ -827,9 +830,10 @@ func TestNonDevelopmentRejectsUnprotectedCourseRoutes(t *testing.T) {
 
 func TestDevelopmentRequiresCourseUseCases(t *testing.T) {
 	_, err := http.NewServer(testConfig(config.Development), http.Dependencies{
-		Health:    testHealthCheck(),
-		Readiness: healthusecase.NewServiceReadiness(&fakePinger{}),
-		Logger:    testLogger(),
+		Health:        testHealthCheck(),
+		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Logger:        testLogger(),
 	})
 	if err == nil {
 		t.Fatal("expected startup to fail when the development course use cases are missing")
@@ -843,6 +847,7 @@ func TestIncompleteDevelopmentRouteSetFails(t *testing.T) {
 	_, err := http.NewServer(testConfig(config.Test), http.Dependencies{
 		Health:                 testHealthCheck(),
 		Readiness:              healthusecase.NewServiceReadiness(&fakePinger{}),
+		PublicCourses:          newTestPublicHandler(t, newFakePublicCoursePorts()),
 		Logger:                 testLogger(),
 		AllowDevelopmentRoutes: true,
 	})

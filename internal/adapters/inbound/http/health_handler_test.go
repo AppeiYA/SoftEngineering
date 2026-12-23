@@ -76,9 +76,10 @@ func testServerWithReadiness(t *testing.T, readiness inbound.ReadinessChecker) *
 	t.Helper()
 
 	server, err := http.NewServer(testConfig(config.Test), http.Dependencies{
-		Health:    testHealthCheck(),
-		Readiness: readiness,
-		Logger:    testLogger(),
+		Health:        testHealthCheck(),
+		Readiness:     readiness,
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Logger:        testLogger(),
 	})
 	if err != nil {
 		t.Fatalf("build server: %v", err)

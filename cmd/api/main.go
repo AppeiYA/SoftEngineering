@@ -17,6 +17,7 @@ import (
 	"github.com/seplatform/backend/internal/adapters/outbound/logging"
 	"github.com/seplatform/backend/internal/adapters/outbound/postgres"
 	"github.com/seplatform/backend/internal/config"
+	catalogusecase "github.com/seplatform/backend/internal/usecases/catalog"
 	courseusecase "github.com/seplatform/backend/internal/usecases/course"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
 )
@@ -66,6 +67,7 @@ func run() error {
 	defer pool.Close()
 
 	courseRepo := postgres.NewCourseRepository(pool)
+	publishedReader := postgres.NewPublishedCourseRepository(pool)
 	ids := idgen.NewUUIDGenerator()
 	clock := time.Now
 
@@ -87,6 +89,14 @@ func run() error {
 		return err
 	}
 
+	publicCourseHandler, err := httpadapter.NewPublicCourseHandler(httpadapter.PublicCourseDependencies{
+		List: catalogusecase.NewListPublicCourses(publishedReader),
+		Get:  catalogusecase.NewGetPublicCourse(publishedReader),
+	})
+	if err != nil {
+		return err
+	}
+
 	healthCheck := healthusecase.NewServiceHealth(
 		cfg.ServiceName,
 		cfg.Version,
@@ -97,10 +107,11 @@ func run() error {
 	readiness := healthusecase.NewServiceReadiness(pool)
 
 	server, err := httpadapter.NewServer(cfg, httpadapter.Dependencies{
-		Health:    healthCheck,
-		Readiness: readiness,
-		Courses:   courseHandler,
-		Logger:    logger,
+		Health:        healthCheck,
+		Readiness:     readiness,
+		PublicCourses: publicCourseHandler,
+		Courses:       courseHandler,
+		Logger:        logger,
 	})
 	if err != nil {
 		return err

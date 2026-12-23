@@ -100,10 +100,11 @@ func newVersionTestServer(t *testing.T) *http.Server {
 	}
 
 	server, err := http.NewServer(testConfig(config.Development), http.Dependencies{
-		Health:    testHealthCheck(),
-		Readiness: healthusecase.NewServiceReadiness(&fakePinger{}),
-		Courses:   handler,
-		Logger:    testLogger(),
+		Health:        testHealthCheck(),
+		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Courses:       handler,
+		Logger:        testLogger(),
 	})
 	if err != nil {
 		t.Fatalf("build server: %v", err)

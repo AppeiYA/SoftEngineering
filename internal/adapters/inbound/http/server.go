@@ -21,10 +21,11 @@ import (
 
 // Dependencies holds everything the HTTP adapter needs to serve requests.
 type Dependencies struct {
-	Health    inbound.HealthCheck
-	Readiness inbound.ReadinessChecker
-	Courses   *CourseHandler
-	Logger    outbound.Logger
+	Health        inbound.HealthCheck
+	Readiness     inbound.ReadinessChecker
+	PublicCourses *PublicCourseHandler
+	Courses       *CourseHandler
+	Logger        outbound.Logger
 
 	// AllowDevelopmentRoutes registers the unauthenticated Course routes in a
 	// non-development environment. Tests set it to exercise the development
@@ -51,6 +52,9 @@ func NewServer(cfg config.Config, deps Dependencies) (*Server, error) {
 	}
 	if deps.Readiness == nil {
 		return nil, fmt.Errorf("http: readiness checker is required")
+	}
+	if deps.PublicCourses == nil {
+		return nil, fmt.Errorf("http: public course handler is required")
 	}
 
 	server := &Server{env: cfg.Env, logger: deps.Logger}

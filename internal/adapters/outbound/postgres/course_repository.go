@@ -388,7 +388,13 @@ func (r *CourseRepository) writeTx(ctx context.Context, fn func(pgx.Tx) error) e
 // readTx runs fn in a read-only REPEATABLE READ transaction, so several
 // queries of one load read the same snapshot.
 func (r *CourseRepository) readTx(ctx context.Context, fn func(pgx.Tx) error) error {
-	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{
+	return readTx(ctx, r.db, fn)
+}
+
+// readTx runs fn in a read-only REPEATABLE READ transaction on db. The
+// CourseRepository and PublishedCourseRepository share it.
+func readTx(ctx context.Context, db DB, fn func(pgx.Tx) error) error {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
 	})
@@ -448,24 +454,7 @@ func scanCourse(row rowScanner) (courseRow, error) {
 }
 
 func queryCoursePage(ctx context.Context, tx pgx.Tx, filter outbound.CourseFilter) ([]courseRow, error) {
-	rows, err := tx.Query(ctx, selectCoursePageSQL, filter.Limit, filter.Offset)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: select course page: %w", err)
-	}
-	defer rows.Close()
-
-	page := make([]courseRow, 0, filter.Limit)
-	for rows.Next() {
-		row, err := scanCourse(rows)
-		if err != nil {
-			return nil, fmt.Errorf("postgres: scan course row: %w", err)
-		}
-		page = append(page, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("postgres: read course page: %w", err)
-	}
-	return page, nil
+	return queryCoursePageWith(ctx, tx, selectCoursePageSQL, filter.Limit, filter.Offset)
 }
 
 func queryChapters(ctx context.Context, tx pgx.Tx, courseID string) ([]chapter.Chapter, error) {

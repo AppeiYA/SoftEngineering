@@ -28,12 +28,18 @@ var developmentCourseRoutes = []string{
 	"POST /courses/:courseID/unpublish",
 }
 
-// registerRoutes connects URL paths to handlers. Health and readiness are
-// always registered. The unauthenticated Course route group is registered
-// only for explicit development (or in tests through the explicit option).
+// registerRoutes connects URL paths to handlers. Health, readiness and the
+// public catalog routes are always registered, because they need no
+// authentication. The unauthenticated Course route group is registered only
+// for explicit development (or in tests through the explicit option).
 func (s *Server) registerRoutes(deps Dependencies) error {
 	s.app.Get("/health", NewHealthHandler(deps.Health).Check)
 	s.app.Get("/ready", NewReadyHandler(deps.Readiness).Ready)
+
+	// Public catalog routes: published courses only, no authentication.
+	public := deps.PublicCourses
+	s.app.Get("/public/courses", public.List)
+	s.app.Get("/public/courses/:courseID", public.Get)
 
 	registerCourses, err := s.allowCourseRoutes(deps)
 	if err != nil {
@@ -62,7 +68,8 @@ func (s *Server) registerRoutes(deps Dependencies) error {
 	return nil
 }
 
-// allowCourseRoutes decides whether the Course routes may be registered.
+// allowCourseRoutes decides whether the development-only Course routes may
+// be registered.
 // Missing dependencies and missing authentication fail startup; they never
 // produce a smaller route set without an error.
 func (s *Server) allowCourseRoutes(deps Dependencies) (bool, error) {
