@@ -23,6 +23,7 @@ import (
 	catalogusecase "github.com/seplatform/backend/internal/usecases/catalog"
 	courseusecase "github.com/seplatform/backend/internal/usecases/course"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
+	lessonusecase "github.com/seplatform/backend/internal/usecases/lesson"
 )
 
 func main() {
@@ -71,6 +72,8 @@ func run() error {
 
 	courseRepo := postgres.NewCourseRepository(pool)
 	publishedReader := postgres.NewPublishedCourseRepository(pool)
+	lessonRepo := postgres.NewLessonRepository(pool)
+	publishedLessonReader := postgres.NewPublishedLessonRepository(pool)
 	ids := idgen.NewUUIDGenerator()
 	clock := time.Now
 
@@ -118,6 +121,16 @@ func run() error {
 		return err
 	}
 
+	lessonAuthor := lessonusecase.NewAuthor(lessonRepo, courseRepo, ids, clock)
+	lessonHandler, err := httpadapter.NewLessonHandler(lessonAuthor)
+	if err != nil {
+		return err
+	}
+	publicLessonHandler, err := httpadapter.NewPublicLessonHandler(lessonusecase.NewPublicReader(publishedLessonReader))
+	if err != nil {
+		return err
+	}
+
 	healthCheck := healthusecase.NewServiceHealth(
 		cfg.ServiceName,
 		cfg.Version,
@@ -131,8 +144,10 @@ func run() error {
 		Health:        healthCheck,
 		Readiness:     readiness,
 		PublicCourses: publicCourseHandler,
+		PublicLessons: publicLessonHandler,
 		Authenticator: authenticator,
 		Courses:       courseHandler,
+		Lessons:       lessonHandler,
 		Logger:        logger,
 	})
 	if err != nil {

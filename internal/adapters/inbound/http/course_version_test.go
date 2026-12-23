@@ -107,6 +107,8 @@ func newVersionTestServer(t *testing.T) *http.Server {
 		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
 		Authenticator: newFakeAuthenticator(),
 		Courses:       handler,
+		PublicLessons: newTestPublicLessonHandler(t),
+		Lessons:       newTestLessonHandler(t),
 		Logger:        testLogger(),
 	})
 	if err != nil {

@@ -81,6 +81,8 @@ func testServerWithReadiness(t *testing.T, readiness inbound.ReadinessChecker) *
 		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
 		Authenticator: newFakeAuthenticator(),
 		Courses:       newTestCourseHandler(t, newFakeCoursePorts()),
+		PublicLessons: newTestPublicLessonHandler(t),
+		Lessons:       newTestLessonHandler(t),
 		Logger:        testLogger(),
 	})
 	if err != nil {

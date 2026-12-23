@@ -227,6 +227,8 @@ func newCourseTestServer(t *testing.T, f *fakeCoursePorts, env config.Environmen
 		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
 		Authenticator: newFakeAuthenticator(),
 		Courses:       newTestCourseHandler(t, f),
+		PublicLessons: newTestPublicLessonHandler(t),
+		Lessons:       newTestLessonHandler(t),
 		Logger:        testLogger(),
 	}
 
@@ -845,6 +847,8 @@ func TestStartupFailsWithoutAuthentication(t *testing.T) {
 				Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
 				PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
 				Courses:       handler,
+				PublicLessons: newTestPublicLessonHandler(t),
+				Lessons:       newTestLessonHandler(t),
 				Logger:        testLogger(),
 			})
 			if err == nil {

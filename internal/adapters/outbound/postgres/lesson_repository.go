@@ -63,6 +63,15 @@ SELECT id, course_id, chapter_id, position, current_published_version, version, 
 
 const countLessonsByChapterSQL = `SELECT count(*) FROM lessons WHERE chapter_id = $1`
 
+const selectLessonPageByCourseChapterSQL = `
+SELECT id, course_id, chapter_id, position, current_published_version, version, created_at, updated_at
+  FROM lessons
+ WHERE course_id = $1 AND chapter_id = $2
+ ORDER BY position, id
+ LIMIT $3 OFFSET $4`
+
+const countLessonsByCourseChapterSQL = `SELECT count(*) FROM lessons WHERE course_id = $1 AND chapter_id = $2`
+
 const selectChapterCourseSQL = `SELECT course_id FROM course_chapters WHERE id = $1 ORDER BY course_id`
 const selectLessonCourseIDSQL = `SELECT course_id FROM lessons WHERE id = $1`
 
@@ -233,13 +242,67 @@ func (r *LessonRepository) FindByID(ctx context.Context, id domainlesson.ID) (ou
 		if err != nil {
 			return err
 		}
-		stored = outbound.StoredLesson{Lesson: lesson, Version: row.version}
+		stored = outbound.StoredLesson{Lesson: lesson, Version: row.version, CourseID: row.courseID}
 		return nil
 	})
 	if err != nil {
 		return outbound.StoredLesson{}, err
 	}
 	return stored, nil
+}
+
+// ListByCourseChapter loads one page of lessons for a chapter inside one
+// course and the total count from the same snapshot. Each item carries the
+// stored aggregate version and its course ID.
+func (r *LessonRepository) ListByCourseChapter(ctx context.Context, courseID string, chapterID domainlesson.ChapterID, filter outbound.LessonFilter) ([]outbound.StoredLesson, int, error) {
+	if filter.Limit < 1 {
+		return nil, 0, fmt.Errorf("postgres: list limit must be positive, got %d", filter.Limit)
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+
+	items := make([]outbound.StoredLesson, 0, filter.Limit)
+	total := 0
+
+	err := r.readTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, selectLessonPageByCourseChapterSQL, courseID, chapterID.String(), filter.Limit, filter.Offset)
+		if err != nil {
+			return fmt.Errorf("postgres: select lesson page for course %q chapter %q: %w", courseID, chapterID.String(), err)
+		}
+		page := make([]lessonRow, 0, filter.Limit)
+		for rows.Next() {
+			row, err := scanLesson(rows)
+			if err != nil {
+				rows.Close()
+				return fmt.Errorf("postgres: scan lesson row: %w", err)
+			}
+			page = append(page, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("postgres: read lesson page: %w", err)
+		}
+		rows.Close()
+
+		if err := tx.QueryRow(ctx, countLessonsByCourseChapterSQL, courseID, chapterID.String()).Scan(&total); err != nil {
+			return fmt.Errorf("postgres: count lessons for course %q chapter %q: %w", courseID, chapterID.String(), err)
+		}
+		if len(page) == 0 {
+			return nil
+		}
+
+		loaded, err := loadStoredLessons(ctx, tx, page)
+		if err != nil {
+			return err
+		}
+		items = append(items, loaded...)
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 // ListByChapter loads one page of lessons for a chapter, ordered by position,

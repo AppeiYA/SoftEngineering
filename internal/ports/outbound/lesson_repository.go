@@ -22,9 +22,13 @@ var ErrLessonConflict = errors.New("lesson was changed by another writer")
 // The version is a persistence concern, so it stays outside the domain: the
 // aggregate holds no version field. Load the pair with FindByID, change the
 // aggregate through its domain methods, and give the same pair back to Update.
+//
+// CourseID is the course of the parent chapter. Use cases load that course to
+// check ownership. It is empty for an unknown course.
 type StoredLesson struct {
-	Lesson  *lesson.Lesson
-	Version int64
+	Lesson   *lesson.Lesson
+	Version  int64
+	CourseID string
 }
 
 // LessonFilter selects one page of lessons.
@@ -49,4 +53,9 @@ type LessonRepository interface {
 	Update(ctx context.Context, stored StoredLesson) error
 	FindByID(ctx context.Context, id lesson.ID) (StoredLesson, error)
 	ListByChapter(ctx context.Context, chapterID lesson.ChapterID, filter LessonFilter) (items []*lesson.Lesson, total int, err error)
+	// ListByCourseChapter returns one page of lessons of a chapter inside one
+	// course, ordered by position, with the stored aggregate version. It
+	// scopes by course as well as chapter, so a chapter ID shared by two
+	// courses cannot leak lessons across courses.
+	ListByCourseChapter(ctx context.Context, courseID string, chapterID lesson.ChapterID, filter LessonFilter) (items []StoredLesson, total int, err error)
 }
