@@ -27,6 +27,14 @@ var configKeys = []string{
 	"DATABASE_URL",
 	"AUTH_MODE",
 	"AUTH_STATIC_TOKENS",
+	"AI_PROVIDER",
+	"AI_MODEL",
+	"AI_BASE_URL",
+	"AI_API_KEY",
+	"AI_TIMEOUT",
+	"AI_MAX_OUTPUT_TOKENS",
+	"AI_DAILY_REQUEST_QUOTA",
+	"AI_DAILY_TOKEN_QUOTA",
 }
 
 func clearEnv(t *testing.T) {
@@ -74,6 +82,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Auth.Mode != config.AuthModeNone || cfg.Auth.StaticTokens != "" {
 		t.Errorf("auth = %q/%q, want none with no tokens", cfg.Auth.Mode, cfg.Auth.StaticTokens)
 	}
+	if cfg.AI.Provider != "" || cfg.AI.Model != "" || cfg.AI.BaseURL != "" || cfg.AI.APIKey != "" {
+		t.Errorf("ai identity = %+v, want empty defaults", cfg.AI)
+	}
+	if cfg.AI.Timeout != 30*time.Second || cfg.AI.MaxOutputTokens != 0 || cfg.AI.DailyRequestQuota != 0 || cfg.AI.DailyTokenQuota != 0 {
+		t.Errorf("ai limits = %+v, want 30s timeout and no limits", cfg.AI)
+	}
 }
 
 func TestLoadReadsValues(t *testing.T) {
@@ -95,6 +109,14 @@ func TestLoadReadsValues(t *testing.T) {
 	t.Setenv("DB_CONNECT_TIMEOUT", "7s")
 	t.Setenv("AUTH_MODE", "static")
 	t.Setenv("AUTH_STATIC_TOKENS", "dev-alice:alice:alice@example.com:Alice:author")
+	t.Setenv("AI_PROVIDER", "openai-compatible")
+	t.Setenv("AI_MODEL", "tutor-model")
+	t.Setenv("AI_BASE_URL", "https://ai.example.test/v1")
+	t.Setenv("AI_API_KEY", "test-ai-key")
+	t.Setenv("AI_TIMEOUT", "12s")
+	t.Setenv("AI_MAX_OUTPUT_TOKENS", "512")
+	t.Setenv("AI_DAILY_REQUEST_QUOTA", "40")
+	t.Setenv("AI_DAILY_TOKEN_QUOTA", "20000")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -128,6 +150,12 @@ func TestLoadReadsValues(t *testing.T) {
 	if cfg.Auth.Mode != config.AuthModeStatic || cfg.Auth.StaticTokens != "dev-alice:alice:alice@example.com:Alice:author" {
 		t.Errorf("auth = %q/%q, want static with the configured tokens", cfg.Auth.Mode, cfg.Auth.StaticTokens)
 	}
+	if cfg.AI.Provider != "openai-compatible" || cfg.AI.Model != "tutor-model" || cfg.AI.BaseURL != "https://ai.example.test/v1" || cfg.AI.APIKey != "test-ai-key" {
+		t.Errorf("ai identity = %+v, want the configured values", cfg.AI)
+	}
+	if cfg.AI.Timeout != 12*time.Second || cfg.AI.MaxOutputTokens != 512 || cfg.AI.DailyRequestQuota != 40 || cfg.AI.DailyTokenQuota != 20000 {
+		t.Errorf("ai limits = %+v, want 12s/512/40/20000", cfg.AI)
+	}
 }
 
 func TestLoadRejectsInvalidValues(t *testing.T) {
@@ -151,6 +179,10 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "connect timeout", key: "DB_CONNECT_TIMEOUT", value: "soon", wantErr: "DB_CONNECT_TIMEOUT"},
 		{name: "auth mode", key: "AUTH_MODE", value: "oidc", wantErr: "AUTH_MODE"},
 		{name: "static mode without tokens", key: "AUTH_MODE", value: "static", wantErr: "AUTH_STATIC_TOKENS"},
+		{name: "ai timeout", key: "AI_TIMEOUT", value: "soon", wantErr: "AI_TIMEOUT"},
+		{name: "ai max tokens negative", key: "AI_MAX_OUTPUT_TOKENS", value: "-1", wantErr: "AI_MAX_OUTPUT_TOKENS"},
+		{name: "ai daily request quota negative", key: "AI_DAILY_REQUEST_QUOTA", value: "-1", wantErr: "AI_DAILY_REQUEST_QUOTA"},
+		{name: "ai daily token quota negative", key: "AI_DAILY_TOKEN_QUOTA", value: "-1", wantErr: "AI_DAILY_TOKEN_QUOTA"},
 	}
 
 	for _, tc := range cases {

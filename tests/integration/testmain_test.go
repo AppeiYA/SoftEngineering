@@ -171,7 +171,7 @@ func resetDatabase(ctx context.Context, pool *pgxpool.Pool) error {
 	if pool == nil {
 		return fmt.Errorf("test database pool is not initialized")
 	}
-	_, err := pool.Exec(ctx, "TRUNCATE user_roles, users, jobs, source_extraction_segments, source_extractions, reference_source_assets, reference_sources, content_blocks, lesson_sections, learning_objectives, lesson_versions, lessons, course_chapters, courses CASCADE")
+	_, err := pool.Exec(ctx, "TRUNCATE ai_usage_events, user_roles, users, jobs, source_extraction_segments, source_extractions, reference_source_assets, reference_sources, content_blocks, lesson_sections, learning_objectives, lesson_versions, lessons, course_chapters, courses CASCADE")
 	if err != nil {
 		return fmt.Errorf("truncate test tables: %w", err)
 	}

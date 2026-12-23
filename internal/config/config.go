@@ -35,6 +35,21 @@ type Config struct {
 	Log         Log
 	Database    Database
 	Auth        Auth
+	AI          AI
+}
+
+// AI holds the language-model provider settings and the per-user daily
+// quota. A zero quota or token limit means no limit. The provider name, model
+// and base URL are empty until an AI provider is chosen.
+type AI struct {
+	Provider          string
+	Model             string
+	BaseURL           string
+	APIKey            string
+	Timeout           time.Duration
+	MaxOutputTokens   int
+	DailyRequestQuota int
+	DailyTokenQuota   int
 }
 
 // Auth modes. "none" leaves authentication unconfigured, so the API refuses
@@ -153,6 +168,35 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("config: AUTH_STATIC_TOKENS is required when AUTH_MODE=static")
 	}
 
+	aiTimeout, err := readDuration("AI_TIMEOUT", 30*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	if aiTimeout <= 0 {
+		return Config{}, fmt.Errorf("config: AI_TIMEOUT must be greater than zero")
+	}
+	aiMaxTokens, err := readInt("AI_MAX_OUTPUT_TOKENS", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if aiMaxTokens < 0 {
+		return Config{}, fmt.Errorf("config: AI_MAX_OUTPUT_TOKENS must not be negative")
+	}
+	aiDailyRequests, err := readInt("AI_DAILY_REQUEST_QUOTA", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if aiDailyRequests < 0 {
+		return Config{}, fmt.Errorf("config: AI_DAILY_REQUEST_QUOTA must not be negative")
+	}
+	aiDailyTokens, err := readInt("AI_DAILY_TOKEN_QUOTA", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if aiDailyTokens < 0 {
+		return Config{}, fmt.Errorf("config: AI_DAILY_TOKEN_QUOTA must not be negative")
+	}
+
 	return Config{
 		Env:         env,
 		ServiceName: readString("APP_NAME", "seplatform-api"),
@@ -178,6 +222,16 @@ func Load() (Config, error) {
 		Auth: Auth{
 			Mode:         authMode,
 			StaticTokens: authTokens,
+		},
+		AI: AI{
+			Provider:          readString("AI_PROVIDER", ""),
+			Model:             readString("AI_MODEL", ""),
+			BaseURL:           readString("AI_BASE_URL", ""),
+			APIKey:            readString("AI_API_KEY", ""),
+			Timeout:           aiTimeout,
+			MaxOutputTokens:   aiMaxTokens,
+			DailyRequestQuota: aiDailyRequests,
+			DailyTokenQuota:   aiDailyTokens,
 		},
 	}, nil
 }
