@@ -25,5 +25,5 @@ func (u *GetCourse) Get(ctx context.Context, in inbound.GetCourseInput) (inbound
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
-	return detailView(stored.Course), nil
+	return detailView(stored.Course, stored.Version), nil
 }

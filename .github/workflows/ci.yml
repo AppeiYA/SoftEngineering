@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit checks and tests (no Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run go build
+        run: go build ./...
+
+      - name: Run unit tests
+        run: go test ./internal/... ./migrations/... -count=1
+
+  integration:
+    name: Integration tests (Postgres, Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Testcontainers starts postgres:16-alpine inside Docker and pulls the
+      # image on first use. REQUIRE_DOCKER_TESTS makes the suite fail, not
+      # skip, if Docker is unavailable on the runner.
+      - name: Run integration tests
+        env:
+          REQUIRE_DOCKER_TESTS: "1"
+        run: go test ./tests/integration -count=1

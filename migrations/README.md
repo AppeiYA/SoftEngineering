@@ -29,13 +29,21 @@ go run ./cmd/migrate down 1
 Migrations do not run when the API starts. Run them as their own step, before
 the new binary serves traffic.
 
-The PostgreSQL integration tests in `internal/adapters/outbound/postgres`
-also apply these files. Set `TEST_DATABASE_URL` to a database that may be
-emptied:
+The PostgreSQL integration tests in `tests/integration` also apply these
+files. The suite starts `postgres:16-alpine` with Testcontainers, so Docker
+must be running. It does not use `TEST_DATABASE_URL` or an external database.
 
 ```
-TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/seplatform_test?sslmode=disable' \
-  go test ./internal/adapters/outbound/postgres -count=1
+go test ./tests/integration -count=1
 ```
 
-Without `TEST_DATABASE_URL` those tests are skipped.
+The first run pulls the `postgres:16-alpine` image. When Docker is not
+available, the suite prints a clear skip message and exits 0, so
+`go test ./...` works on a machine without Docker. Set
+`REQUIRE_DOCKER_TESTS=1` to fail the run instead of skipping (CI does this).
+
+Unit tests under `internal/...` and `migrations/...` do not need Docker:
+
+```
+go test ./internal/... ./migrations/... -count=1
+```

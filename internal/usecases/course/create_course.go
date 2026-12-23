@@ -53,5 +53,5 @@ func (u *CreateCourse) Create(ctx context.Context, in inbound.CreateCourseInput)
 	if err := u.repo.Create(ctx, c); err != nil {
 		return inbound.CourseDetailView{}, customerrors.Wrap(err, customerrors.KindInternal, "course_create_failed", "course could not be created")
 	}
-	return detailView(c), nil
+	return detailView(c, 1), nil
 }

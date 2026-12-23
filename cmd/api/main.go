@@ -1,6 +1,6 @@
-// Command api starts the HTTP API. It reads the configuration, builds the
-// logger, wires the use cases and adapters, and runs the server until it
-// receives SIGINT or SIGTERM.
+// Command api starts the HTTP API. It reads the configuration, opens the
+// PostgreSQL pool, wires the Phase 1 use cases and adapters, and runs the
+// server until it receives SIGINT or SIGTERM.
 package main
 
 import (
@@ -8,12 +8,17 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	httpadapter "github.com/seplatform/backend/internal/adapters/inbound/http"
+	"github.com/seplatform/backend/internal/adapters/outbound/idgen"
 	"github.com/seplatform/backend/internal/adapters/outbound/logging"
+	"github.com/seplatform/backend/internal/adapters/outbound/postgres"
 	"github.com/seplatform/backend/internal/config"
+	catalogusecase "github.com/seplatform/backend/internal/usecases/catalog"
+	courseusecase "github.com/seplatform/backend/internal/usecases/course"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
 )
 
@@ -30,6 +35,10 @@ func run() error {
 		return err
 	}
 
+	if strings.TrimSpace(cfg.Database.URL) == "" {
+		return fmt.Errorf("config: DATABASE_URL is required by the api command")
+	}
+
 	logger := logging.New(logging.Options{
 		Level:       cfg.Log.Level,
 		JSON:        cfg.Log.JSON,
@@ -37,10 +46,57 @@ func run() error {
 		Version:     cfg.Version,
 	})
 
-	// Outbound adapters are added here as the platform grows (PostgreSQL,
-	// cache, mailer). They are passed to use cases as interfaces.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	// Use cases.
+	// Phase 1 wires only the PostgreSQL pool and the Course adapters. Lesson,
+	// source, extraction, job queue and worker adapters are wired in their
+	// own phases.
+	pool, err := postgres.OpenPool(
+		ctx,
+		cfg.Database.URL,
+		int32(cfg.Database.MaxConns),
+		int32(cfg.Database.MinConns),
+		cfg.Database.ConnectTimeout,
+	)
+	if err != nil {
+		return err
+	}
+	// The pool closes after Listen returns, also when the listener fails to
+	// start or the server fails to build.
+	defer pool.Close()
+
+	courseRepo := postgres.NewCourseRepository(pool)
+	publishedReader := postgres.NewPublishedCourseRepository(pool)
+	ids := idgen.NewUUIDGenerator()
+	clock := time.Now
+
+	courseHandler, err := httpadapter.NewCourseHandler(httpadapter.CourseDependencies{
+		Create:           courseusecase.NewCreateCourse(courseRepo, ids, clock),
+		List:             courseusecase.NewListCourses(courseRepo),
+		Get:              courseusecase.NewGetCourse(courseRepo),
+		UpdateDetails:    courseusecase.NewUpdateCourseDetails(courseRepo, clock),
+		AddChapter:       courseusecase.NewAddChapter(courseRepo, ids, clock),
+		RenameChapter:    courseusecase.NewRenameChapter(courseRepo, clock),
+		MoveChapter:      courseusecase.NewMoveChapter(courseRepo, clock),
+		RemoveChapter:    courseusecase.NewRemoveChapter(courseRepo, clock),
+		PublishChapter:   courseusecase.NewPublishChapter(courseRepo, clock),
+		UnpublishChapter: courseusecase.NewUnpublishChapter(courseRepo, clock),
+		PublishCourse:    courseusecase.NewPublishCourse(courseRepo, clock),
+		UnpublishCourse:  courseusecase.NewUnpublishCourse(courseRepo, clock),
+	})
+	if err != nil {
+		return err
+	}
+
+	publicCourseHandler, err := httpadapter.NewPublicCourseHandler(httpadapter.PublicCourseDependencies{
+		List: catalogusecase.NewListPublicCourses(publishedReader),
+		Get:  catalogusecase.NewGetPublicCourse(publishedReader),
+	})
+	if err != nil {
+		return err
+	}
+
 	healthCheck := healthusecase.NewServiceHealth(
 		cfg.ServiceName,
 		cfg.Version,
@@ -48,12 +104,18 @@ func run() error {
 		time.Now,
 		logger,
 	)
+	readiness := healthusecase.NewServiceReadiness(pool)
 
-	// Inbound adapter.
-	server := httpadapter.NewServer(cfg, healthCheck, logger)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	server, err := httpadapter.NewServer(cfg, httpadapter.Dependencies{
+		Health:        healthCheck,
+		Readiness:     readiness,
+		PublicCourses: publicCourseHandler,
+		Courses:       courseHandler,
+		Logger:        logger,
+	})
+	if err != nil {
+		return err
+	}
 
 	logger.Info(ctx, "starting api",
 		"env", string(cfg.Env),

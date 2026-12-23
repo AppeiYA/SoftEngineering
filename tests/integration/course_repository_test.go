@@ -235,6 +235,168 @@ func TestCourseRepositoryUpdateReplacesChaptersAndBumpsVersion(t *testing.T) {
 	}
 }
 
+// insertLessonInChapter stores one lesson that points at a stored chapter,
+// so the chapter foreign key protects it the same way a real lesson does.
+func insertLessonInChapter(t *testing.T, pool *pgxpool.Pool, lessonID, courseID, chapterID string, at time.Time) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO lessons (id, course_id, chapter_id, position, created_at, updated_at)
+		VALUES ($1, $2, $3, 1, $4, $4)`,
+		lessonID, courseID, chapterID, at,
+	)
+	if err != nil {
+		t.Fatalf("insert lesson %q: %v", lessonID, err)
+	}
+}
+
+func TestCourseRepositoryUpdateKeepsChaptersThatHaveLessons(t *testing.T) {
+	repo, pool := testDB(t)
+	ctx := context.Background()
+
+	if err := repo.Create(ctx, newCourse(t, "course-lesson", 3, testBase)); err != nil {
+		t.Fatalf("create course: %v", err)
+	}
+	insertLessonInChapter(t, pool, "lesson-1", "course-lesson", "course-lesson-ch-1", testBase.Add(time.Hour))
+	insertLessonInChapter(t, pool, "lesson-2", "course-lesson", "course-lesson-ch-2", testBase.Add(time.Hour))
+
+	stored, err := repo.FindByID(ctx, mustCourseID(t, "course-lesson"))
+	if err != nil {
+		t.Fatalf("find course: %v", err)
+	}
+	c := stored.Course
+	at := testBase.Add(2 * time.Hour)
+
+	// Rename a chapter that has lessons.
+	renamed, err := chapter.NewTitle("Renamed chapter")
+	if err != nil {
+		t.Fatalf("build title: %v", err)
+	}
+	if err := c.RenameChapter(mustChapterID(t, "course-lesson-ch-1"), renamed, at); err != nil {
+		t.Fatalf("rename chapter: %v", err)
+	}
+
+	// Move chapters with lessons present.
+	first, err := chapter.NewPosition(1)
+	if err != nil {
+		t.Fatalf("build position: %v", err)
+	}
+	if err := c.MoveChapter(mustChapterID(t, "course-lesson-ch-3"), first, at); err != nil {
+		t.Fatalf("move chapter: %v", err)
+	}
+
+	// Add a chapter next to chapters with lessons, then remove the chapter
+	// that has no lessons.
+	added, err := chapter.NewTitle("Chapter 4")
+	if err != nil {
+		t.Fatalf("build chapter title: %v", err)
+	}
+	if _, err := c.AddChapter(mustChapterID(t, "course-lesson-ch-4"), added, at); err != nil {
+		t.Fatalf("add chapter: %v", err)
+	}
+	if err := c.RemoveChapter(mustChapterID(t, "course-lesson-ch-3"), at); err != nil {
+		t.Fatalf("remove chapter without lessons: %v", err)
+	}
+
+	if err := repo.Update(ctx, stored); err != nil {
+		t.Fatalf("update course with lessons present: %v", err)
+	}
+
+	reloaded, err := repo.FindByID(ctx, mustCourseID(t, "course-lesson"))
+	if err != nil {
+		t.Fatalf("find course again: %v", err)
+	}
+	if reloaded.Version != 2 {
+		t.Fatalf("version = %d, want 2", reloaded.Version)
+	}
+
+	order := []string{"course-lesson-ch-2", "course-lesson-ch-1", "course-lesson-ch-4"}
+	chapters := reloaded.Course.Chapters()
+	if len(chapters) != len(order) {
+		t.Fatalf("chapters = %d, want %d", len(chapters), len(order))
+	}
+	for i, id := range order {
+		if chapters[i].ID().String() != id {
+			t.Fatalf("chapter %d = %q, want %q", i, chapters[i].ID().String(), id)
+		}
+		if chapters[i].Position().Int() != i+1 {
+			t.Fatalf("chapter %d position = %d, want %d", i, chapters[i].Position().Int(), i+1)
+		}
+	}
+	if chapters[1].Title().String() != "Renamed chapter" {
+		t.Fatalf("renamed chapter title = %q, want Renamed chapter", chapters[1].Title().String())
+	}
+	if !chapters[1].CreatedAt().Equal(testBase.Add(2 * time.Minute)) {
+		t.Fatalf("renamed chapter created at = %s, want its original create time", chapters[1].CreatedAt())
+	}
+
+	var lessonRows int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM lessons WHERE course_id = $1", "course-lesson").Scan(&lessonRows); err != nil {
+		t.Fatalf("count lessons: %v", err)
+	}
+	if lessonRows != 2 {
+		t.Fatalf("stored lesson rows = %d, want 2", lessonRows)
+	}
+}
+
+func TestCourseRepositoryUpdateRejectsRemovedChapterWithLessons(t *testing.T) {
+	repo, pool := testDB(t)
+	ctx := context.Background()
+
+	if err := repo.Create(ctx, newCourse(t, "course-guard", 2, testBase)); err != nil {
+		t.Fatalf("create course: %v", err)
+	}
+	insertLessonInChapter(t, pool, "lesson-guard", "course-guard", "course-guard-ch-1", testBase.Add(time.Hour))
+
+	stored, err := repo.FindByID(ctx, mustCourseID(t, "course-guard"))
+	if err != nil {
+		t.Fatalf("find course: %v", err)
+	}
+	at := testBase.Add(2 * time.Hour)
+
+	// Remove the chapter that has a lesson, and also rename the course, so a
+	// failed rollback would be visible in both tables.
+	if err := stored.Course.RemoveChapter(mustChapterID(t, "course-guard-ch-1"), at); err != nil {
+		t.Fatalf("remove chapter: %v", err)
+	}
+	renamed, err := domaincourse.NewTitle("Should not persist")
+	if err != nil {
+		t.Fatalf("build title: %v", err)
+	}
+	if err := stored.Course.Rename(renamed, at); err != nil {
+		t.Fatalf("rename course: %v", err)
+	}
+
+	err = repo.Update(ctx, stored)
+	if !errors.Is(err, outbound.ErrChapterHasLessons) {
+		t.Fatalf("update error = %v, want ErrChapterHasLessons", err)
+	}
+
+	after, err := repo.FindByID(ctx, mustCourseID(t, "course-guard"))
+	if err != nil {
+		t.Fatalf("load after refused update: %v", err)
+	}
+	if after.Version != 1 {
+		t.Fatalf("version = %d, want 1 (the refused write must not bump it)", after.Version)
+	}
+	if after.Course.Title().String() != "Course course-guard" {
+		t.Fatalf("title = %q, want the stored title", after.Course.Title().String())
+	}
+	if after.Course.ChapterCount() != 2 {
+		t.Fatalf("chapters = %d, want 2", after.Course.ChapterCount())
+	}
+	if after.Course.Chapters()[0].ID().String() != "course-guard-ch-1" {
+		t.Fatalf("first chapter = %q, want course-guard-ch-1", after.Course.Chapters()[0].ID().String())
+	}
+
+	var lessonRows int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM lessons WHERE course_id = $1", "course-guard").Scan(&lessonRows); err != nil {
+		t.Fatalf("count lessons: %v", err)
+	}
+	if lessonRows != 1 {
+		t.Fatalf("stored lesson rows = %d, want 1", lessonRows)
+	}
+}
+
 func TestCourseRepositoryUpdateRejectsStaleVersion(t *testing.T) {
 	repo, pool := testDB(t)
 	ctx := context.Background()
@@ -366,14 +528,17 @@ func TestCourseRepositoryListReturnsPagesAndChapters(t *testing.T) {
 	if len(first) != 2 {
 		t.Fatalf("page 1 items = %d, want 2", len(first))
 	}
-	if first[0].ID().String() != "course-new" || first[1].ID().String() != "course-mid" {
-		t.Fatalf("page 1 order = %q, %q; want course-new, course-mid", first[0].ID().String(), first[1].ID().String())
+	if first[0].Course.ID().String() != "course-new" || first[1].Course.ID().String() != "course-mid" {
+		t.Fatalf("page 1 order = %q, %q; want course-new, course-mid", first[0].Course.ID().String(), first[1].Course.ID().String())
 	}
-	if first[0].ChapterCount() != 3 || first[1].ChapterCount() != 2 {
-		t.Fatalf("chapter counts = %d, %d; want 3, 2", first[0].ChapterCount(), first[1].ChapterCount())
+	if first[0].Version != 1 || first[1].Version != 1 {
+		t.Fatalf("page 1 versions = %d, %d; want 1, 1", first[0].Version, first[1].Version)
 	}
-	if first[0].Chapters()[0].ID().String() != "course-new-ch-1" {
-		t.Fatalf("first chapter of course-new = %q, want course-new-ch-1", first[0].Chapters()[0].ID().String())
+	if first[0].Course.ChapterCount() != 3 || first[1].Course.ChapterCount() != 2 {
+		t.Fatalf("chapter counts = %d, %d; want 3, 2", first[0].Course.ChapterCount(), first[1].Course.ChapterCount())
+	}
+	if first[0].Course.Chapters()[0].ID().String() != "course-new-ch-1" {
+		t.Fatalf("first chapter of course-new = %q, want course-new-ch-1", first[0].Course.Chapters()[0].ID().String())
 	}
 
 	second, total, err := repo.List(ctx, outbound.CourseFilter{Limit: 2, Offset: 2})
@@ -383,8 +548,8 @@ func TestCourseRepositoryListReturnsPagesAndChapters(t *testing.T) {
 	if total != 3 {
 		t.Fatalf("page 2 total = %d, want 3", total)
 	}
-	if len(second) != 1 || second[0].ID().String() != "course-old" {
-		t.Fatalf("page 2 items = %d, first = %q; want 1 item course-old", len(second), second[0].ID().String())
+	if len(second) != 1 || second[0].Course.ID().String() != "course-old" {
+		t.Fatalf("page 2 items = %d, first = %q; want 1 item course-old", len(second), second[0].Course.ID().String())
 	}
 
 	empty, total, err := repo.List(ctx, outbound.CourseFilter{Limit: 2, Offset: 10})

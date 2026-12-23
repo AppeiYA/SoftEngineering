@@ -34,6 +34,9 @@ func (u *PublishChapter) PublishChapter(ctx context.Context, in inbound.PublishC
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
+	if err := checkExpectedVersion(stored, in.ExpectedVersion); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	c := stored.Course
 
 	if err := c.PublishChapter(chapterID, changeTime(u.clock)); err != nil {
@@ -43,5 +46,5 @@ func (u *PublishChapter) PublishChapter(ctx context.Context, in inbound.PublishC
 	if err := saveCourse(ctx, u.repo, stored); err != nil {
 		return inbound.CourseDetailView{}, err
 	}
-	return detailView(c), nil
+	return detailView(c, stored.Version+1), nil
 }

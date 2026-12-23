@@ -47,14 +47,14 @@ func (u *ListCourses) List(ctx context.Context, in inbound.ListCoursesInput) (in
 		Offset: (page - 1) * pageSize,
 	}
 
-	courses, total, err := u.repo.List(ctx, filter)
+	stored, total, err := u.repo.List(ctx, filter)
 	if err != nil {
 		return inbound.CourseList{}, customerrors.Wrap(err, customerrors.KindInternal, "course_list_failed", "courses could not be listed")
 	}
 
-	items := make([]inbound.CourseListItem, 0, len(courses))
-	for _, c := range courses {
-		items = append(items, listItem(c))
+	items := make([]inbound.CourseListItem, 0, len(stored))
+	for _, s := range stored {
+		items = append(items, listItem(s.Course, s.Version))
 	}
 
 	return inbound.CourseList{

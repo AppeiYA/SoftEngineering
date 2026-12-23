@@ -27,58 +27,69 @@ type GetCourseInput struct {
 
 // UpdateCourseDetailsInput changes the title and the summary of a course.
 // A nil field keeps the current value. At least one field must be set.
+// ExpectedVersion is the aggregate version the caller last read; a missing
+// or stale value is refused.
 type UpdateCourseDetailsInput struct {
-	CourseID string
-	Title    *string
-	Summary  *string
+	CourseID        string
+	Title           *string
+	Summary         *string
+	ExpectedVersion int64
 }
 
 // AddChapterInput appends a draft chapter to a draft course.
 type AddChapterInput struct {
-	CourseID string
-	Title    string
+	CourseID        string
+	Title           string
+	ExpectedVersion int64
 }
 
 // RenameChapterInput changes one chapter title.
 type RenameChapterInput struct {
-	CourseID  string
-	ChapterID string
-	Title     string
+	CourseID        string
+	ChapterID       string
+	Title           string
+	ExpectedVersion int64
 }
 
 // MoveChapterInput moves one chapter to a new position in its course.
 type MoveChapterInput struct {
-	CourseID  string
-	ChapterID string
-	Position  int
+	CourseID        string
+	ChapterID       string
+	Position        int
+	ExpectedVersion int64
 }
 
 // RemoveChapterInput deletes one chapter from a draft course.
 type RemoveChapterInput struct {
-	CourseID  string
-	ChapterID string
+	CourseID        string
+	ChapterID       string
+	ExpectedVersion int64
 }
 
 // PublishChapterInput publishes one chapter.
 type PublishChapterInput struct {
-	CourseID  string
-	ChapterID string
+	CourseID        string
+	ChapterID       string
+	ExpectedVersion int64
 }
 
 // UnpublishChapterInput returns one chapter to draft.
 type UnpublishChapterInput struct {
-	CourseID  string
-	ChapterID string
+	CourseID        string
+	ChapterID       string
+	ExpectedVersion int64
 }
 
 // PublishCourseInput publishes one course.
 type PublishCourseInput struct {
-	CourseID string
+	CourseID        string
+	ExpectedVersion int64
 }
 
 // UnpublishCourseInput returns one course to draft.
 type UnpublishCourseInput struct {
-	CourseID string
+	CourseID        string
+	ExpectedVersion int64
 }
 
 // ChapterView is one chapter as the client sees it.
@@ -92,22 +103,26 @@ type ChapterView struct {
 }
 
 // CourseDetailView is one course with all of its chapters, in course order.
+// Version is the aggregate version the client must send back on a mutation.
 type CourseDetailView struct {
 	ID        string
 	Title     string
 	Summary   string
 	Status    string
+	Version   int64
 	Chapters  []ChapterView
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
 // CourseListItem is one row of a course list. It holds no chapter list.
+// Version is the aggregate version of the listed course.
 type CourseListItem struct {
 	ID           string
 	Title        string
 	Summary      string
 	Status       string
+	Version      int64
 	ChapterCount int
 	CreatedAt    time.Time
 	UpdatedAt    time.Time

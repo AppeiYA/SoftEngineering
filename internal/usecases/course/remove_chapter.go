@@ -34,6 +34,9 @@ func (u *RemoveChapter) RemoveChapter(ctx context.Context, in inbound.RemoveChap
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
+	if err := checkExpectedVersion(stored, in.ExpectedVersion); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	c := stored.Course
 
 	if err := c.RemoveChapter(chapterID, changeTime(u.clock)); err != nil {
@@ -43,5 +46,5 @@ func (u *RemoveChapter) RemoveChapter(ctx context.Context, in inbound.RemoveChap
 	if err := saveCourse(ctx, u.repo, stored); err != nil {
 		return inbound.CourseDetailView{}, err
 	}
-	return detailView(c), nil
+	return detailView(c, stored.Version+1), nil
 }

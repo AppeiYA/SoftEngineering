@@ -37,6 +37,9 @@ func (u *RenameChapter) RenameChapter(ctx context.Context, in inbound.RenameChap
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
+	if err := checkExpectedVersion(stored, in.ExpectedVersion); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	c := stored.Course
 
 	if err := c.RenameChapter(chapterID, title, changeTime(u.clock)); err != nil {
@@ -46,5 +49,5 @@ func (u *RenameChapter) RenameChapter(ctx context.Context, in inbound.RenameChap
 	if err := saveCourse(ctx, u.repo, stored); err != nil {
 		return inbound.CourseDetailView{}, err
 	}
-	return detailView(c), nil
+	return detailView(c, stored.Version+1), nil
 }

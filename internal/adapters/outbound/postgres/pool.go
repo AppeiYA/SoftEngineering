@@ -6,7 +6,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/seplatform/backend/internal/ports/outbound"
 )
+
+// The pool answers the readiness ping. Ping is a method of pgxpool.Pool.
+var _ outbound.Pinger = (*pgxpool.Pool)(nil)
 
 // OpenPool opens a connection pool and checks that the database answers.
 // The caller owns the pool and must close it.

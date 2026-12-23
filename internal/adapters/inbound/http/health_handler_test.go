@@ -1,7 +1,9 @@
 package http_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -12,28 +14,38 @@ import (
 	"github.com/seplatform/backend/internal/adapters/inbound/http"
 	"github.com/seplatform/backend/internal/adapters/outbound/logging"
 	"github.com/seplatform/backend/internal/config"
+	"github.com/seplatform/backend/internal/ports/inbound"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
 )
 
-func testServer(t *testing.T) *http.Server {
-	t.Helper()
+type fakePinger struct {
+	err   error
+	calls int
+}
 
-	logger := logging.New(logging.Options{
+func (p *fakePinger) Ping(context.Context) error {
+	p.calls++
+	return p.err
+}
+
+type fakeReadiness struct {
+	err error
+}
+
+func (f fakeReadiness) Check(context.Context) error { return f.err }
+
+func testLogger() *logging.SlogLogger {
+	return logging.New(logging.Options{
 		Level:       slog.LevelError,
 		JSON:        false,
 		ServiceName: "test-service",
 		Version:     "test",
 	})
+}
 
-	clock := time.Date(2026, time.December, 12, 10, 0, 0, 0, time.UTC)
-	startedAt := clock.Add(-2 * time.Hour)
-
-	healthCheck := healthusecase.NewServiceHealth("test-service", "test", startedAt, func() time.Time {
-		return clock
-	}, logger)
-
-	cfg := config.Config{
-		Env:         config.Test,
+func testConfig(env config.Environment) config.Config {
+	return config.Config{
+		Env:         env,
 		ServiceName: "test-service",
 		Version:     "test",
 		HTTP: config.HTTP{
@@ -43,8 +55,36 @@ func testServer(t *testing.T) *http.Server {
 		},
 		Log: config.Log{Level: slog.LevelError},
 	}
+}
 
-	return http.NewServer(cfg, healthCheck, logger)
+func testHealthCheck() inbound.HealthCheck {
+	clock := time.Date(2026, time.December, 12, 10, 0, 0, 0, time.UTC)
+	startedAt := clock.Add(-2 * time.Hour)
+
+	return healthusecase.NewServiceHealth("test-service", "test", startedAt, func() time.Time {
+		return clock
+	}, testLogger())
+}
+
+func testServer(t *testing.T) *http.Server {
+	t.Helper()
+
+	return testServerWithReadiness(t, fakeReadiness{})
+}
+
+func testServerWithReadiness(t *testing.T, readiness inbound.ReadinessChecker) *http.Server {
+	t.Helper()
+
+	server, err := http.NewServer(testConfig(config.Test), http.Dependencies{
+		Health:        testHealthCheck(),
+		Readiness:     readiness,
+		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Logger:        testLogger(),
+	})
+	if err != nil {
+		t.Fatalf("build server: %v", err)
+	}
+	return server
 }
 
 type healthEnvelope struct {
@@ -92,6 +132,79 @@ func TestHealthCheckEndpoint(t *testing.T) {
 	}
 	if body.Data.UptimeSeconds != 7200 {
 		t.Errorf("uptime_seconds = %v, want 7200", body.Data.UptimeSeconds)
+	}
+}
+
+func TestReadyEndpoint(t *testing.T) {
+	server := testServerWithReadiness(t, healthusecase.NewServiceReadiness(&fakePinger{}))
+
+	req := httptest.NewRequest(nethttp.MethodGet, "/ready", nil)
+	resp, err := server.App().Test(req)
+	if err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != nethttp.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, nethttp.StatusOK)
+	}
+
+	var body struct {
+		Data struct {
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Data.Status != "ready" {
+		t.Fatalf("status = %q, want ready", body.Data.Status)
+	}
+}
+
+func TestReadyEndpointReportsUnavailable(t *testing.T) {
+	server := testServerWithReadiness(t, fakeReadiness{err: errors.New("database is down")})
+
+	req := httptest.NewRequest(nethttp.MethodGet, "/ready", nil)
+	resp, err := server.App().Test(req)
+	if err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != nethttp.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, nethttp.StatusServiceUnavailable)
+	}
+
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Error.Code != "not_ready" {
+		t.Fatalf("error code = %q, want not_ready", body.Error.Code)
+	}
+	if body.Error.Message == "" {
+		t.Fatal("error message is empty")
+	}
+}
+
+func TestReadyEndpointWithFailingPinger(t *testing.T) {
+	server := testServerWithReadiness(t, healthusecase.NewServiceReadiness(&fakePinger{err: errors.New("ping failed")}))
+
+	req := httptest.NewRequest(nethttp.MethodGet, "/ready", nil)
+	resp, err := server.App().Test(req)
+	if err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != nethttp.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, nethttp.StatusServiceUnavailable)
 	}
 }
 

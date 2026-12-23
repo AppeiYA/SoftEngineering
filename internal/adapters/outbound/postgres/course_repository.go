@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/seplatform/backend/internal/domain/chapter"
 	domaincourse "github.com/seplatform/backend/internal/domain/course"
@@ -23,6 +24,11 @@ import (
 // Update keeps the row only while its version still matches the loaded
 // version. A mismatch returns outbound.ErrCourseConflict and rolls back the
 // whole transaction, chapter rows included.
+//
+// Chapters are reconciled by their stable IDs: kept chapters are updated in
+// place, new chapters are inserted, and only chapters gone from the aggregate
+// are deleted. A removed chapter that still has lessons fails on the lessons
+// foreign key (SQL state 23503) and becomes outbound.ErrChapterHasLessons.
 type CourseRepository struct {
 	db DB
 }
@@ -45,7 +51,27 @@ UPDATE courses
 
 const courseExistsSQL = `SELECT EXISTS (SELECT 1 FROM courses WHERE id = $1)`
 
-const deleteChaptersSQL = `DELETE FROM course_chapters WHERE course_id = $1`
+const selectChapterKeysSQL = `
+SELECT id, position
+  FROM course_chapters
+ WHERE course_id = $1`
+
+const deleteChapterSQL = `
+DELETE FROM course_chapters
+ WHERE course_id = $1 AND id = $2`
+
+// Positions are unique per course, so kept rows move to temporary positive
+// positions before they take their final places. The offset is chosen by the
+// caller to be larger than every final position.
+const shiftChapterPositionsSQL = `
+UPDATE course_chapters
+   SET position = position + $2
+ WHERE course_id = $1`
+
+const updateChapterSQL = `
+UPDATE course_chapters
+   SET title = $3, position = $4, status = $5, updated_at = $6
+ WHERE course_id = $1 AND id = $2`
 
 const insertChapterSQL = `
 INSERT INTO course_chapters (course_id, id, title, position, status, created_at, updated_at)
@@ -99,10 +125,12 @@ func (r *CourseRepository) Create(ctx context.Context, c *domaincourse.Course) e
 	})
 }
 
-// Update replaces the course and its chapters in one transaction, but only
-// while the stored version equals stored.Version. A missing course returns
-// outbound.ErrCourseNotFound; a newer stored version returns
-// outbound.ErrCourseConflict and leaves the stored rows unchanged.
+// Update saves the course and reconciles its chapters by ID in one
+// transaction, but only while the stored version equals stored.Version. A
+// missing course returns outbound.ErrCourseNotFound; a newer stored version
+// returns outbound.ErrCourseConflict; a removed chapter with lessons returns
+// outbound.ErrChapterHasLessons. Each failure leaves the stored rows
+// unchanged.
 func (r *CourseRepository) Update(ctx context.Context, stored outbound.StoredCourse) error {
 	if stored.Course == nil {
 		return errors.New("postgres: update needs a course")
@@ -137,11 +165,123 @@ func (r *CourseRepository) Update(ctx context.Context, stored outbound.StoredCou
 			return outbound.ErrCourseConflict
 		}
 
-		if _, err := tx.Exec(ctx, deleteChaptersSQL, id); err != nil {
-			return fmt.Errorf("postgres: delete chapters of %q: %w", id, err)
-		}
-		return insertChapters(ctx, tx, c)
+		return reconcileChapters(ctx, tx, c)
 	})
+}
+
+// reconcileChapters brings the stored chapter rows in line with the aggregate
+// without deleting chapters that are still present, because lessons point at
+// them. All SQL runs in the transaction of Update.
+func reconcileChapters(ctx context.Context, tx pgx.Tx, c *domaincourse.Course) error {
+	courseID := c.ID().String()
+
+	oldPositions, err := queryChapterPositions(ctx, tx, courseID)
+	if err != nil {
+		return err
+	}
+
+	next := c.Chapters()
+	nextIDs := make(map[string]struct{}, len(next))
+	for _, ch := range next {
+		nextIDs[ch.ID().String()] = struct{}{}
+	}
+
+	maxOld := 0
+	for chID, pos := range oldPositions {
+		if pos > maxOld {
+			maxOld = pos
+		}
+		if _, keep := nextIDs[chID]; keep {
+			continue
+		}
+		// A chapter with lessons fails here on the lessons foreign key
+		// (ON DELETE RESTRICT, SQL state 23503). The transaction rolls back.
+		if _, err := tx.Exec(ctx, deleteChapterSQL, courseID, chID); err != nil {
+			if isForeignKeyViolation(err) {
+				return fmt.Errorf("postgres: delete chapter %q of %q: %w", chID, courseID, outbound.ErrChapterHasLessons)
+			}
+			return fmt.Errorf("postgres: delete chapter %q of %q: %w", chID, courseID, err)
+		}
+	}
+
+	// Move the kept rows out of the way so their final positions cannot
+	// collide with a position they or another row still hold. Every kept
+	// row is above every final position after the shift.
+	hasKept := false
+	for chID := range oldPositions {
+		if _, keep := nextIDs[chID]; keep {
+			hasKept = true
+			break
+		}
+	}
+	if hasKept {
+		shift := maxOld + len(next) + 1
+		if _, err := tx.Exec(ctx, shiftChapterPositionsSQL, courseID, shift); err != nil {
+			return fmt.Errorf("postgres: shift chapters of %q: %w", courseID, err)
+		}
+	}
+
+	for _, ch := range next {
+		chID := ch.ID().String()
+		_, existed := oldPositions[chID]
+		if !existed {
+			_, err := tx.Exec(ctx, insertChapterSQL,
+				courseID,
+				chID,
+				ch.Title().String(),
+				ch.Position().Int(),
+				string(ch.Status()),
+				ch.CreatedAt(),
+				ch.UpdatedAt(),
+			)
+			if err != nil {
+				return fmt.Errorf("postgres: insert chapter %q: %w", chID, err)
+			}
+			continue
+		}
+
+		_, err := tx.Exec(ctx, updateChapterSQL,
+			courseID,
+			chID,
+			ch.Title().String(),
+			ch.Position().Int(),
+			string(ch.Status()),
+			ch.UpdatedAt(),
+		)
+		if err != nil {
+			return fmt.Errorf("postgres: update chapter %q: %w", chID, err)
+		}
+	}
+	return nil
+}
+
+func queryChapterPositions(ctx context.Context, tx pgx.Tx, courseID string) (map[string]int, error) {
+	rows, err := tx.Query(ctx, selectChapterKeysSQL, courseID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: select chapter keys of %q: %w", courseID, err)
+	}
+	defer rows.Close()
+
+	positions := make(map[string]int, 8)
+	for rows.Next() {
+		var (
+			id       string
+			position int
+		)
+		if err := rows.Scan(&id, &position); err != nil {
+			return nil, fmt.Errorf("postgres: scan chapter key of %q: %w", courseID, err)
+		}
+		positions[id] = position
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read chapter keys of %q: %w", courseID, err)
+	}
+	return positions, nil
+}
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
 // FindByID loads the course and its chapters from one snapshot.
@@ -176,9 +316,10 @@ func (r *CourseRepository) FindByID(ctx context.Context, id domaincourse.ID) (ou
 }
 
 // List loads one page of courses, newest first, and the total count from the
-// same snapshot. Chapters are read in one extra query for the whole page and
-// grouped in Go, so a page costs three queries whatever its size.
-func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilter) ([]*domaincourse.Course, int, error) {
+// same snapshot. Each item carries the stored version. Chapters are read in
+// one extra query for the whole page and grouped in Go, so a page costs three
+// queries whatever its size.
+func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilter) ([]outbound.StoredCourse, int, error) {
 	if filter.Limit < 1 {
 		return nil, 0, fmt.Errorf("postgres: list limit must be positive, got %d", filter.Limit)
 	}
@@ -186,7 +327,7 @@ func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilte
 		filter.Offset = 0
 	}
 
-	items := make([]*domaincourse.Course, 0, filter.Limit)
+	items := make([]outbound.StoredCourse, 0, filter.Limit)
 	total := 0
 
 	err := r.readTx(ctx, func(tx pgx.Tx) error {
@@ -214,7 +355,7 @@ func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilte
 			if err != nil {
 				return err
 			}
-			items = append(items, c)
+			items = append(items, outbound.StoredCourse{Course: c, Version: row.version})
 		}
 		return nil
 	})
@@ -247,7 +388,13 @@ func (r *CourseRepository) writeTx(ctx context.Context, fn func(pgx.Tx) error) e
 // readTx runs fn in a read-only REPEATABLE READ transaction, so several
 // queries of one load read the same snapshot.
 func (r *CourseRepository) readTx(ctx context.Context, fn func(pgx.Tx) error) error {
-	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{
+	return readTx(ctx, r.db, fn)
+}
+
+// readTx runs fn in a read-only REPEATABLE READ transaction on db. The
+// CourseRepository and PublishedCourseRepository share it.
+func readTx(ctx context.Context, db DB, fn func(pgx.Tx) error) error {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
 	})
@@ -307,24 +454,7 @@ func scanCourse(row rowScanner) (courseRow, error) {
 }
 
 func queryCoursePage(ctx context.Context, tx pgx.Tx, filter outbound.CourseFilter) ([]courseRow, error) {
-	rows, err := tx.Query(ctx, selectCoursePageSQL, filter.Limit, filter.Offset)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: select course page: %w", err)
-	}
-	defer rows.Close()
-
-	page := make([]courseRow, 0, filter.Limit)
-	for rows.Next() {
-		row, err := scanCourse(rows)
-		if err != nil {
-			return nil, fmt.Errorf("postgres: scan course row: %w", err)
-		}
-		page = append(page, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("postgres: read course page: %w", err)
-	}
-	return page, nil
+	return queryCoursePageWith(ctx, tx, selectCoursePageSQL, filter.Limit, filter.Offset)
 }
 
 func queryChapters(ctx context.Context, tx pgx.Tx, courseID string) ([]chapter.Chapter, error) {

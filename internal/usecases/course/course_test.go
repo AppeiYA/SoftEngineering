@@ -72,14 +72,14 @@ func (r *fakeRepo) FindByID(_ context.Context, id domaincourse.ID) (outbound.Sto
 	return stored, nil
 }
 
-func (r *fakeRepo) List(_ context.Context, filter outbound.CourseFilter) ([]*domaincourse.Course, int, error) {
+func (r *fakeRepo) List(_ context.Context, filter outbound.CourseFilter) ([]outbound.StoredCourse, int, error) {
 	r.lastFilter = filter
 	if r.listErr != nil {
 		return nil, 0, r.listErr
 	}
-	items := make([]*domaincourse.Course, 0, len(r.courses))
+	items := make([]outbound.StoredCourse, 0, len(r.courses))
 	for _, stored := range r.courses {
-		items = append(items, stored.Course)
+		items = append(items, stored)
 	}
 	return items, len(items), nil
 }
@@ -188,6 +188,9 @@ func TestCreateCourseStoresDraft(t *testing.T) {
 	if view.Status != "draft" {
 		t.Fatalf("status = %q, want draft", view.Status)
 	}
+	if view.Version != 1 {
+		t.Fatalf("version = %d, want 1", view.Version)
+	}
 	if view.Chapters == nil || len(view.Chapters) != 0 {
 		t.Fatalf("chapters = %v, want an empty list", view.Chapters)
 	}
@@ -252,6 +255,9 @@ func TestListCoursesUsesDefaults(t *testing.T) {
 	if list.Items[0].ChapterCount != 2 {
 		t.Fatalf("chapter count = %d, want 2", list.Items[0].ChapterCount)
 	}
+	if list.Items[0].Version != 1 {
+		t.Fatalf("item version = %d, want 1", list.Items[0].Version)
+	}
 }
 
 func TestListCoursesClampsPageSize(t *testing.T) {
@@ -304,6 +310,9 @@ func TestGetCourseReturnsChaptersInOrder(t *testing.T) {
 	if view.Chapters[1].Position != 2 || view.Chapters[1].ID != "chapter-2" {
 		t.Fatalf("second chapter = %+v, want chapter-2 at 2", view.Chapters[1])
 	}
+	if view.Version != 1 {
+		t.Fatalf("version = %d, want 1", view.Version)
+	}
 }
 
 func TestGetCourseMapsNotFound(t *testing.T) {
@@ -344,9 +353,10 @@ func TestUpdateCourseDetailsChangesBoth(t *testing.T) {
 	title := "  Advanced Go  "
 	summary := "  Deeper topics.  "
 	view, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
-		CourseID: "course-1",
-		Title:    &title,
-		Summary:  &summary,
+		CourseID:        "course-1",
+		Title:           &title,
+		Summary:         &summary,
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("update details: %v", err)
@@ -354,6 +364,9 @@ func TestUpdateCourseDetailsChangesBoth(t *testing.T) {
 
 	if view.Title != "Advanced Go" || view.Summary != "Deeper topics." {
 		t.Fatalf("view = %q / %q, want Advanced Go / Deeper topics.", view.Title, view.Summary)
+	}
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
 	}
 	if repo.updates != 1 {
 		t.Fatalf("update calls = %d, want 1", repo.updates)
@@ -367,8 +380,9 @@ func TestUpdateCourseDetailsChangesOnlySummary(t *testing.T) {
 
 	summary := "New summary"
 	view, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
-		CourseID: "course-1",
-		Summary:  &summary,
+		CourseID:        "course-1",
+		Summary:         &summary,
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("update details: %v", err)
@@ -401,13 +415,17 @@ func TestAddChapterAppendsDraft(t *testing.T) {
 	uc := courseuc.NewAddChapter(repo, &fakeIDs{}, newClock(testBase.Add(30*time.Minute)))
 
 	view, err := uc.AddChapter(context.Background(), inbound.AddChapterInput{
-		CourseID: "course-1",
-		Title:    "Second steps",
+		CourseID:        "course-1",
+		Title:           "Second steps",
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("add chapter: %v", err)
 	}
 
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
+	}
 	if len(view.Chapters) != 2 {
 		t.Fatalf("chapters = %d, want 2", len(view.Chapters))
 	}
@@ -422,18 +440,19 @@ func TestAddChapterRequiresDraftCourse(t *testing.T) {
 	seedCourse(t, repo, 1)
 	publishChapter := courseuc.NewPublishChapter(repo, newClock(testBase.Add(20*time.Minute)))
 	if _, err := publishChapter.PublishChapter(context.Background(), inbound.PublishChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
 	}); err != nil {
 		t.Fatalf("publish chapter: %v", err)
 	}
 	publish := courseuc.NewPublishCourse(repo, newClock(testBase.Add(25*time.Minute)))
-	if _, err := publish.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1"}); err != nil {
+	if _, err := publish.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1", ExpectedVersion: 2}); err != nil {
 		t.Fatalf("publish course: %v", err)
 	}
 
 	uc := courseuc.NewAddChapter(repo, &fakeIDs{}, newClock(testBase.Add(30*time.Minute)))
-	_, err := uc.AddChapter(context.Background(), inbound.AddChapterInput{CourseID: "course-1", Title: "Late"})
+	_, err := uc.AddChapter(context.Background(), inbound.AddChapterInput{CourseID: "course-1", Title: "Late", ExpectedVersion: 3})
 	wantCode(t, err, "course_not_draft")
 	wantKind(t, err, customerrors.KindConflict)
 }
@@ -447,8 +466,9 @@ func TestUpdateCourseDetailsKeepsRepositoryCause(t *testing.T) {
 
 	summary := "New summary"
 	_, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
-		CourseID: "course-1",
-		Summary:  &summary,
+		CourseID:        "course-1",
+		Summary:         &summary,
+		ExpectedVersion: 1,
 	})
 	wantCode(t, err, "course_update_failed")
 	wantKind(t, err, customerrors.KindInternal)
@@ -464,8 +484,9 @@ func TestAddChapterKeepsIDGeneratorCause(t *testing.T) {
 	uc := courseuc.NewAddChapter(repo, &fakeIDs{err: cause}, newClock(testBase.Add(30*time.Minute)))
 
 	_, err := uc.AddChapter(context.Background(), inbound.AddChapterInput{
-		CourseID: "course-1",
-		Title:    "First steps",
+		CourseID:        "course-1",
+		Title:           "First steps",
+		ExpectedVersion: 1,
 	})
 	wantCode(t, err, "chapter_id_generation_failed")
 	wantKind(t, err, customerrors.KindInternal)
@@ -482,8 +503,9 @@ func TestSaveCourseMapsVersionConflict(t *testing.T) {
 
 	summary := "New summary"
 	_, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
-		CourseID: "course-1",
-		Summary:  &summary,
+		CourseID:        "course-1",
+		Summary:         &summary,
+		ExpectedVersion: 1,
 	})
 	wantCode(t, err, "course_conflict")
 	wantKind(t, err, customerrors.KindConflict)
@@ -495,14 +517,18 @@ func TestRenameChapter(t *testing.T) {
 	uc := courseuc.NewRenameChapter(repo, newClock(testBase.Add(30*time.Minute)))
 
 	view, err := uc.RenameChapter(context.Background(), inbound.RenameChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
-		Title:     "  Start here  ",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		Title:           "  Start here  ",
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("rename chapter: %v", err)
 	}
 
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
+	}
 	if view.Chapters[0].Title != "Start here" {
 		t.Fatalf("title = %q, want Start here", view.Chapters[0].Title)
 	}
@@ -517,9 +543,10 @@ func TestRenameChapterRejectsUnknownChapter(t *testing.T) {
 	uc := courseuc.NewRenameChapter(repo, newClock(testBase.Add(30*time.Minute)))
 
 	_, err := uc.RenameChapter(context.Background(), inbound.RenameChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-9",
-		Title:     "Nowhere",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-9",
+		Title:           "Nowhere",
+		ExpectedVersion: 1,
 	})
 	wantCode(t, err, "chapter_not_found")
 	wantKind(t, err, customerrors.KindNotFound)
@@ -531,12 +558,17 @@ func TestMoveChapterReorders(t *testing.T) {
 	uc := courseuc.NewMoveChapter(repo, newClock(testBase.Add(30*time.Minute)))
 
 	view, err := uc.MoveChapter(context.Background(), inbound.MoveChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-3",
-		Position:  1,
+		CourseID:        "course-1",
+		ChapterID:       "chapter-3",
+		Position:        1,
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("move chapter: %v", err)
+	}
+
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
 	}
 
 	want := []string{"chapter-3", "chapter-1", "chapter-2"}
@@ -550,17 +582,37 @@ func TestMoveChapterReorders(t *testing.T) {
 	}
 }
 
+func TestRemoveChapterMapsChapterWithLessonsConflict(t *testing.T) {
+	repo := newFakeRepo()
+	seedCourse(t, repo, 2)
+	repo.updateErr = outbound.ErrChapterHasLessons
+	uc := courseuc.NewRemoveChapter(repo, newClock(testBase.Add(30*time.Minute)))
+
+	_, err := uc.RemoveChapter(context.Background(), inbound.RemoveChapterInput{
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
+	})
+	wantCode(t, err, "chapter_has_lessons")
+	wantKind(t, err, customerrors.KindConflict)
+}
+
 func TestRemoveChapterClosesGap(t *testing.T) {
 	repo := newFakeRepo()
 	seedCourse(t, repo, 2)
 	uc := courseuc.NewRemoveChapter(repo, newClock(testBase.Add(30*time.Minute)))
 
 	view, err := uc.RemoveChapter(context.Background(), inbound.RemoveChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("remove chapter: %v", err)
+	}
+
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
 	}
 
 	if len(view.Chapters) != 1 {
@@ -577,13 +629,17 @@ func TestPublishChapter(t *testing.T) {
 	uc := courseuc.NewPublishChapter(repo, newClock(testBase.Add(30*time.Minute)))
 
 	view, err := uc.PublishChapter(context.Background(), inbound.PublishChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
 	})
 	if err != nil {
 		t.Fatalf("publish chapter: %v", err)
 	}
 
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
+	}
 	if view.Chapters[0].Status != "published" {
 		t.Fatalf("chapter status = %q, want published", view.Chapters[0].Status)
 	}
@@ -598,20 +654,22 @@ func TestUnpublishChapterRequiresDraftCourse(t *testing.T) {
 
 	publishChapter := courseuc.NewPublishChapter(repo, newClock(testBase.Add(20*time.Minute)))
 	if _, err := publishChapter.PublishChapter(context.Background(), inbound.PublishChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
 	}); err != nil {
 		t.Fatalf("publish chapter: %v", err)
 	}
 	publish := courseuc.NewPublishCourse(repo, newClock(testBase.Add(25*time.Minute)))
-	if _, err := publish.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1"}); err != nil {
+	if _, err := publish.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1", ExpectedVersion: 2}); err != nil {
 		t.Fatalf("publish course: %v", err)
 	}
 
 	uc := courseuc.NewUnpublishChapter(repo, newClock(testBase.Add(30*time.Minute)))
 	_, err := uc.UnpublishChapter(context.Background(), inbound.UnpublishChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 3,
 	})
 	wantCode(t, err, "course_not_draft")
 	wantKind(t, err, customerrors.KindConflict)
@@ -623,18 +681,22 @@ func TestPublishCourse(t *testing.T) {
 
 	publishChapter := courseuc.NewPublishChapter(repo, newClock(testBase.Add(20*time.Minute)))
 	if _, err := publishChapter.PublishChapter(context.Background(), inbound.PublishChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
 	}); err != nil {
 		t.Fatalf("publish chapter: %v", err)
 	}
 
 	uc := courseuc.NewPublishCourse(repo, newClock(testBase.Add(30*time.Minute)))
-	view, err := uc.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1"})
+	view, err := uc.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1", ExpectedVersion: 2})
 	if err != nil {
 		t.Fatalf("publish course: %v", err)
 	}
 
+	if view.Version != 3 {
+		t.Fatalf("version = %d, want 3", view.Version)
+	}
 	if view.Status != "published" {
 		t.Fatalf("status = %q, want published", view.Status)
 	}
@@ -645,7 +707,7 @@ func TestPublishCourseRejectsDraftChapter(t *testing.T) {
 	seedCourse(t, repo, 1)
 
 	uc := courseuc.NewPublishCourse(repo, newClock(testBase.Add(30*time.Minute)))
-	_, err := uc.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1"})
+	_, err := uc.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1", ExpectedVersion: 1})
 	wantCode(t, err, "chapter_not_published")
 	wantKind(t, err, customerrors.KindConflict)
 }
@@ -656,26 +718,104 @@ func TestUnpublishCourseKeepsChapterState(t *testing.T) {
 
 	publishChapter := courseuc.NewPublishChapter(repo, newClock(testBase.Add(20*time.Minute)))
 	if _, err := publishChapter.PublishChapter(context.Background(), inbound.PublishChapterInput{
-		CourseID:  "course-1",
-		ChapterID: "chapter-1",
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		ExpectedVersion: 1,
 	}); err != nil {
 		t.Fatalf("publish chapter: %v", err)
 	}
 	publish := courseuc.NewPublishCourse(repo, newClock(testBase.Add(25*time.Minute)))
-	if _, err := publish.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1"}); err != nil {
+	if _, err := publish.Publish(context.Background(), inbound.PublishCourseInput{CourseID: "course-1", ExpectedVersion: 2}); err != nil {
 		t.Fatalf("publish course: %v", err)
 	}
 
 	uc := courseuc.NewUnpublishCourse(repo, newClock(testBase.Add(30*time.Minute)))
-	view, err := uc.Unpublish(context.Background(), inbound.UnpublishCourseInput{CourseID: "course-1"})
+	view, err := uc.Unpublish(context.Background(), inbound.UnpublishCourseInput{CourseID: "course-1", ExpectedVersion: 3})
 	if err != nil {
 		t.Fatalf("unpublish course: %v", err)
 	}
 
+	if view.Version != 4 {
+		t.Fatalf("version = %d, want 4", view.Version)
+	}
 	if view.Status != "draft" {
 		t.Fatalf("status = %q, want draft", view.Status)
 	}
 	if view.Chapters[0].Status != "published" {
 		t.Fatalf("chapter status = %q, want published", view.Chapters[0].Status)
+	}
+}
+
+func TestMutationRejectsMissingExpectedVersion(t *testing.T) {
+	repo := newFakeRepo()
+	seedCourse(t, repo, 0)
+	uc := courseuc.NewUpdateCourseDetails(repo, newClock(testBase.Add(30*time.Minute)))
+
+	summary := "New summary"
+	_, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
+		CourseID: "course-1",
+		Summary:  &summary,
+	})
+	wantCode(t, err, "version_required")
+	wantKind(t, err, customerrors.KindInvalid)
+	if repo.updates != 0 {
+		t.Fatalf("update calls = %d, want 0", repo.updates)
+	}
+}
+
+func TestMutationRejectsStaleExpectedVersion(t *testing.T) {
+	repo := newFakeRepo()
+	seedCourse(t, repo, 0)
+	uc := courseuc.NewUpdateCourseDetails(repo, newClock(testBase.Add(30*time.Minute)))
+
+	summary := "New summary"
+	if _, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
+		CourseID:        "course-1",
+		Summary:         &summary,
+		ExpectedVersion: 1,
+	}); err != nil {
+		t.Fatalf("first update: %v", err)
+	}
+
+	// The stored version is now 2, so the old version 1 is stale.
+	title := "Stale title"
+	_, err := uc.UpdateDetails(context.Background(), inbound.UpdateCourseDetailsInput{
+		CourseID:        "course-1",
+		Title:           &title,
+		ExpectedVersion: 1,
+	})
+	wantCode(t, err, "course_conflict")
+	wantKind(t, err, customerrors.KindConflict)
+	if repo.updates != 1 {
+		t.Fatalf("update calls = %d, want 1", repo.updates)
+	}
+
+	view, err := courseuc.NewGetCourse(repo).Get(context.Background(), inbound.GetCourseInput{CourseID: "course-1"})
+	if err != nil {
+		t.Fatalf("get course: %v", err)
+	}
+	if view.Title != "Go Basics" || view.Summary != "New summary" {
+		t.Fatalf("stored view = %q / %q, want the first update kept", view.Title, view.Summary)
+	}
+	if view.Version != 2 {
+		t.Fatalf("version = %d, want 2", view.Version)
+	}
+}
+
+func TestStaleVersionCheckDoesNotChangeAggregate(t *testing.T) {
+	repo := newFakeRepo()
+	c := seedCourse(t, repo, 1)
+	uc := courseuc.NewRenameChapter(repo, newClock(testBase.Add(30*time.Minute)))
+
+	_, err := uc.RenameChapter(context.Background(), inbound.RenameChapterInput{
+		CourseID:        "course-1",
+		ChapterID:       "chapter-1",
+		Title:           "Changed",
+		ExpectedVersion: 5,
+	})
+	wantCode(t, err, "course_conflict")
+	wantKind(t, err, customerrors.KindConflict)
+	if c.Chapters()[0].Title().String() != "Chapter 1" {
+		t.Fatalf("chapter title = %q, want Chapter 1", c.Chapters()[0].Title().String())
 	}
 }

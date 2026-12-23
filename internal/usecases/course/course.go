@@ -52,14 +52,33 @@ func loadCourse(ctx context.Context, repo outbound.CourseRepository, rawID strin
 
 // saveCourse stores a changed course together with the version it was loaded
 // at. A stale version means another writer saved the course first, so the
-// change is refused with a public conflict error. Other failures become an
-// internal error with the cause kept.
+// change is refused with a public conflict error. A removed chapter that
+// still has lessons is refused with a public conflict error too. Other
+// failures become an internal error with the cause kept.
 func saveCourse(ctx context.Context, repo outbound.CourseRepository, stored outbound.StoredCourse) error {
 	if err := repo.Update(ctx, stored); err != nil {
 		if errors.Is(err, outbound.ErrCourseConflict) {
 			return customerrors.Conflict("course_conflict", "course changed since it was loaded; load it again")
 		}
+		if errors.Is(err, outbound.ErrChapterHasLessons) {
+			return customerrors.Conflict("chapter_has_lessons", "chapter still has lessons and cannot be removed")
+		}
 		return customerrors.Wrap(err, customerrors.KindInternal, "course_update_failed", "course could not be updated")
+	}
+	return nil
+}
+
+// checkExpectedVersion refuses a missing or stale client version. A missing
+// value means the client did not send the version it read. A different value
+// means another writer saved the course after the client read it. The check
+// runs against the version loaded in this request; the repository guard still
+// closes the race between this load and the save.
+func checkExpectedVersion(stored outbound.StoredCourse, expected int64) error {
+	if expected < 1 {
+		return customerrors.Invalid("version_required", "expected version is required")
+	}
+	if stored.Version != expected {
+		return customerrors.Conflict("course_conflict", "course changed since it was loaded; load it again")
 	}
 	return nil
 }
@@ -69,7 +88,7 @@ func changeTime(clock func() time.Time) time.Time {
 	return clock().UTC()
 }
 
-func detailView(c *domaincourse.Course) inbound.CourseDetailView {
+func detailView(c *domaincourse.Course, version int64) inbound.CourseDetailView {
 	chapters := c.Chapters()
 	views := make([]inbound.ChapterView, 0, len(chapters))
 	for _, ch := range chapters {
@@ -81,6 +100,7 @@ func detailView(c *domaincourse.Course) inbound.CourseDetailView {
 		Title:     c.Title().String(),
 		Summary:   c.Summary().String(),
 		Status:    string(c.Status()),
+		Version:   version,
 		Chapters:  views,
 		CreatedAt: c.CreatedAt(),
 		UpdatedAt: c.UpdatedAt(),
@@ -98,12 +118,13 @@ func chapterView(ch chapter.Chapter) inbound.ChapterView {
 	}
 }
 
-func listItem(c *domaincourse.Course) inbound.CourseListItem {
+func listItem(c *domaincourse.Course, version int64) inbound.CourseListItem {
 	return inbound.CourseListItem{
 		ID:           c.ID().String(),
 		Title:        c.Title().String(),
 		Summary:      c.Summary().String(),
 		Status:       string(c.Status()),
+		Version:      version,
 		ChapterCount: c.ChapterCount(),
 		CreatedAt:    c.CreatedAt(),
 		UpdatedAt:    c.UpdatedAt(),

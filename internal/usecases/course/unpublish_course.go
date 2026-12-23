@@ -28,6 +28,9 @@ func (u *UnpublishCourse) Unpublish(ctx context.Context, in inbound.UnpublishCou
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
+	if err := checkExpectedVersion(stored, in.ExpectedVersion); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	c := stored.Course
 
 	if err := c.Unpublish(changeTime(u.clock)); err != nil {
@@ -37,5 +40,5 @@ func (u *UnpublishCourse) Unpublish(ctx context.Context, in inbound.UnpublishCou
 	if err := saveCourse(ctx, u.repo, stored); err != nil {
 		return inbound.CourseDetailView{}, err
 	}
-	return detailView(c), nil
+	return detailView(c, stored.Version+1), nil
 }
