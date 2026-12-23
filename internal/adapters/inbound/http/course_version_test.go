@@ -57,10 +57,12 @@ func (r *memCourseRepo) FindByID(_ context.Context, id domaincourse.ID) (outboun
 	return stored, nil
 }
 
-func (r *memCourseRepo) List(_ context.Context, _ outbound.CourseFilter) ([]outbound.StoredCourse, int, error) {
+func (r *memCourseRepo) List(_ context.Context, filter outbound.CourseFilter) ([]outbound.StoredCourse, int, error) {
 	items := make([]outbound.StoredCourse, 0, len(r.courses))
 	for _, stored := range r.courses {
-		items = append(items, stored)
+		if filter.OwnerID == "" || stored.Course.IsOwnedBy(filter.OwnerID) {
+			items = append(items, stored)
+		}
 	}
 	return items, len(items), nil
 }
@@ -103,6 +105,7 @@ func newVersionTestServer(t *testing.T) *http.Server {
 		Health:        testHealthCheck(),
 		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
 		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Authenticator: newFakeAuthenticator(),
 		Courses:       handler,
 		Logger:        testLogger(),
 	})
@@ -130,7 +133,7 @@ func TestCourseVersionRoundTrip(t *testing.T) {
 	server := newVersionTestServer(t)
 
 	// Create: version 1 and ETag "course-1".
-	res := send(t, server, nethttp.MethodPost, "/courses", `{"title":"Go Basics"}`, nil)
+	res := send(t, server, nethttp.MethodPost, "/me/courses", `{"title":"Go Basics"}`, nil)
 	if res.status != nethttp.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (body %s)", res.status, res.body)
 	}
@@ -142,7 +145,7 @@ func TestCourseVersionRoundTrip(t *testing.T) {
 		t.Fatalf("create version = %d, want 1", created.Data.Version)
 	}
 	courseID := created.Data.ID
-	coursePath := "/courses/" + courseID
+	coursePath := "/me/courses/" + courseID
 
 	// Get: version 1 and ETag "course-1".
 	res = send(t, server, nethttp.MethodGet, coursePath, "", nil)
@@ -230,7 +233,7 @@ func TestCourseVersionRoundTrip(t *testing.T) {
 	}
 
 	// List shows the current version of the course.
-	res = send(t, server, nethttp.MethodGet, "/courses", "", nil)
+	res = send(t, server, nethttp.MethodGet, "/me/courses", "", nil)
 	if res.status != nethttp.StatusOK {
 		t.Fatalf("list status = %d, want 200 (body %s)", res.status, res.body)
 	}
@@ -240,5 +243,78 @@ func TestCourseVersionRoundTrip(t *testing.T) {
 	}
 	if len(list.Data.Items) != 1 || list.Data.Items[0].Version != 4 {
 		t.Fatalf("list items = %+v, want one item at version 4", list.Data.Items)
+	}
+}
+
+// TestAuthorCannotSeeOrChangeAnotherAuthorsCourse runs the real use cases
+// with two authors and a student. Another author gets the same not-found
+// response as for a missing course; a student gets forbidden; the author list
+// only returns own courses.
+func TestAuthorCannotSeeOrChangeAnotherAuthorsCourse(t *testing.T) {
+	server := newVersionTestServer(t)
+
+	res := send(t, server, nethttp.MethodPost, "/me/courses", `{"title":"Go Basics"}`, nil)
+	if res.status != nethttp.StatusCreated {
+		t.Fatalf("create status = %d, want 201 (body %s)", res.status, res.body)
+	}
+	created := decodeDetail(t, res.body)
+	coursePath := "/me/courses/" + created.Data.ID
+
+	// Another author cannot read or change the course.
+	res = sendAs(t, server, testOtherAuthorToken, nethttp.MethodGet, coursePath, "", nil)
+	if res.status != nethttp.StatusNotFound {
+		t.Fatalf("other author get status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	if got := errorBody(t, res.body).Error.Code; got != "course_not_found" {
+		t.Fatalf("other author get code = %q, want course_not_found", got)
+	}
+
+	res = sendAs(t, server, testOtherAuthorToken, nethttp.MethodPatch, coursePath, `{"title":"Stolen"}`, ifMatch(`"course-1"`))
+	if res.status != nethttp.StatusNotFound {
+		t.Fatalf("other author update status = %d, want 404 (body %s)", res.status, res.body)
+	}
+
+	// The stored course is unchanged.
+	res = send(t, server, nethttp.MethodGet, coursePath, "", nil)
+	if res.status != nethttp.StatusOK {
+		t.Fatalf("owner get status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	after := decodeDetail(t, res.body)
+	if after.Data.Title != "Go Basics" || after.Data.Version != 1 {
+		t.Fatalf("course after cross-author update = %+v, want unchanged version 1", after.Data)
+	}
+
+	// A student cannot use the author routes at all.
+	res = sendAs(t, server, testStudentToken, nethttp.MethodGet, coursePath, "", nil)
+	if res.status != nethttp.StatusForbidden {
+		t.Fatalf("student get status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if got := errorBody(t, res.body).Error.Code; got != "author_role_required" {
+		t.Fatalf("student get code = %q, want author_role_required", got)
+	}
+
+	// The other author's list does not contain the course; the owner's does.
+	res = sendAs(t, server, testOtherAuthorToken, nethttp.MethodGet, "/me/courses", "", nil)
+	if res.status != nethttp.StatusOK {
+		t.Fatalf("other author list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	var otherList listEnvelope
+	if err := json.Unmarshal(res.body, &otherList); err != nil {
+		t.Fatalf("decode other list body %q: %v", string(res.body), err)
+	}
+	if len(otherList.Data.Items) != 0 || otherList.Data.Total != 0 {
+		t.Fatalf("other author list = %+v, want no items", otherList.Data)
+	}
+
+	res = send(t, server, nethttp.MethodGet, "/me/courses", "", nil)
+	if res.status != nethttp.StatusOK {
+		t.Fatalf("owner list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	var ownerList listEnvelope
+	if err := json.Unmarshal(res.body, &ownerList); err != nil {
+		t.Fatalf("decode owner list body %q: %v", string(res.body), err)
+	}
+	if len(ownerList.Data.Items) != 1 || ownerList.Data.Items[0].ID != created.Data.ID {
+		t.Fatalf("owner list = %+v, want one item %s", ownerList.Data, created.Data.ID)
 	}
 }

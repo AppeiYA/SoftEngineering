@@ -162,13 +162,36 @@ func migrateURL(url string) string {
 	}
 }
 
+// testOwnerID is the default course owner in the integration tests. Every
+// test database starts with this user, so course rows can always reference a
+// real user through the owner foreign key.
+const testOwnerID = "test-owner"
+
 func resetDatabase(ctx context.Context, pool *pgxpool.Pool) error {
 	if pool == nil {
 		return fmt.Errorf("test database pool is not initialized")
 	}
-	_, err := pool.Exec(ctx, "TRUNCATE jobs, source_extraction_segments, source_extractions, reference_source_assets, reference_sources, content_blocks, lesson_sections, learning_objectives, lesson_versions, lessons, course_chapters, courses CASCADE")
+	_, err := pool.Exec(ctx, "TRUNCATE user_roles, users, jobs, source_extraction_segments, source_extractions, reference_source_assets, reference_sources, content_blocks, lesson_sections, learning_objectives, lesson_versions, lessons, course_chapters, courses CASCADE")
 	if err != nil {
 		return fmt.Errorf("truncate test tables: %w", err)
+	}
+	return nil
+}
+
+// seedTestUser inserts one active test user with the given roles. It is used
+// by the default owner setup and by ownership tests that need other users.
+func seedTestUser(ctx context.Context, pool *pgxpool.Pool, id string, roles ...string) error {
+	now := time.Now().UTC()
+	_, err := pool.Exec(ctx, `
+INSERT INTO users (id, provider, subject, email, display_name, status, created_at, updated_at)
+VALUES ($1, 'test', $1, '', $1, 'active', $2, $2)`, id, now)
+	if err != nil {
+		return fmt.Errorf("insert test user %q: %w", id, err)
+	}
+	for _, role := range roles {
+		if _, err := pool.Exec(ctx, `INSERT INTO user_roles (user_id, role) VALUES ($1, $2)`, id, role); err != nil {
+			return fmt.Errorf("insert role %q of test user %q: %w", role, id, err)
+		}
 	}
 	return nil
 }
@@ -178,8 +201,12 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 	if testDBState == nil || testDBState.pool == nil {
 		t.Fatalf("test database is not initialized")
 	}
-	if err := resetDatabase(context.Background(), testDBState.pool); err != nil {
+	ctx := context.Background()
+	if err := resetDatabase(ctx, testDBState.pool); err != nil {
 		t.Fatalf("reset test database: %v", err)
+	}
+	if err := seedTestUser(ctx, testDBState.pool, testOwnerID, "student", "author"); err != nil {
+		t.Fatalf("seed default test owner: %v", err)
 	}
 	return testDBState.pool
 }

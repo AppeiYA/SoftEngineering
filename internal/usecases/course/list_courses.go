@@ -29,6 +29,10 @@ func NewListCourses(repo outbound.CourseRepository) *ListCourses {
 // List applies the paging defaults in the application layer, loads one page
 // and maps it to list items.
 func (u *ListCourses) List(ctx context.Context, in inbound.ListCoursesInput) (inbound.CourseList, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseList{}, err
+	}
+
 	page := in.Page
 	if page < 1 {
 		page = defaultPage
@@ -42,9 +46,11 @@ func (u *ListCourses) List(ctx context.Context, in inbound.ListCoursesInput) (in
 		pageSize = maxPageSize
 	}
 
+	// The owner scope comes from the verified identity, never from the request.
 	filter := outbound.CourseFilter{
-		Limit:  pageSize,
-		Offset: (page - 1) * pageSize,
+		OwnerID: in.Actor.UserID,
+		Limit:   pageSize,
+		Offset:  (page - 1) * pageSize,
 	}
 
 	stored, total, err := u.repo.List(ctx, filter)

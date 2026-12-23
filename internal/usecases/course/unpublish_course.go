@@ -24,7 +24,10 @@ func NewUnpublishCourse(repo outbound.CourseRepository, clock func() time.Time) 
 // Unpublish returns the course to draft and stores it. The chapters keep
 // their state.
 func (u *UnpublishCourse) Unpublish(ctx context.Context, in inbound.UnpublishCourseInput) (inbound.CourseDetailView, error) {
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

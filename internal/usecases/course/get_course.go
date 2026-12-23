@@ -21,7 +21,10 @@ func NewGetCourse(repo outbound.CourseRepository) *GetCourse {
 
 // Get loads the aggregate and maps it to the detail view.
 func (u *GetCourse) Get(ctx context.Context, in inbound.GetCourseInput) (inbound.CourseDetailView, error) {
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

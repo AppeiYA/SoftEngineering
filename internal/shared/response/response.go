@@ -68,6 +68,10 @@ func statusForKind(kind customerrors.Kind) int {
 	switch kind {
 	case customerrors.KindInvalid:
 		return fiber.StatusBadRequest
+	case customerrors.KindUnauthorized:
+		return fiber.StatusUnauthorized
+	case customerrors.KindForbidden:
+		return fiber.StatusForbidden
 	case customerrors.KindNotFound:
 		return fiber.StatusNotFound
 	case customerrors.KindConflict:
@@ -83,6 +87,10 @@ func codeForStatus(status int) string {
 	switch status {
 	case fiber.StatusBadRequest:
 		return string(customerrors.KindInvalid)
+	case fiber.StatusUnauthorized:
+		return string(customerrors.KindUnauthorized)
+	case fiber.StatusForbidden:
+		return string(customerrors.KindForbidden)
 	case fiber.StatusNotFound:
 		return string(customerrors.KindNotFound)
 	case fiber.StatusConflict:

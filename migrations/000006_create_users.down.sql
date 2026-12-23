@@ -1,0 +1,6 @@
+DROP INDEX IF EXISTS courses_owner_idx;
+ALTER TABLE courses DROP CONSTRAINT IF EXISTS courses_owner_check;
+ALTER TABLE courses DROP CONSTRAINT IF EXISTS courses_owner_fk;
+ALTER TABLE courses DROP COLUMN IF EXISTS owner_id;
+DROP TABLE IF EXISTS user_roles;
+DROP TABLE IF EXISTS users;

@@ -27,12 +27,15 @@ func NewAddChapter(repo outbound.CourseRepository, ids outbound.IDGenerator, clo
 // AddChapter builds the chapter through the course, so the aggregate keeps
 // the order and the draft rule.
 func (u *AddChapter) AddChapter(ctx context.Context, in inbound.AddChapterInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	title, err := chapter.NewTitle(in.Title)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

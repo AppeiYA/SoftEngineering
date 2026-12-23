@@ -24,7 +24,10 @@ func NewPublishCourse(repo outbound.CourseRepository, clock func() time.Time) *P
 // Publish lets the course check that it has published chapters, then stores
 // it.
 func (u *PublishCourse) Publish(ctx context.Context, in inbound.PublishCourseInput) (inbound.CourseDetailView, error) {
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

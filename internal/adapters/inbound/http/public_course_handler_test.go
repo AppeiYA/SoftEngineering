@@ -84,9 +84,10 @@ func newTestPublicHandler(t *testing.T, f *fakePublicCoursePorts) *http.PublicCo
 	return handler
 }
 
-// newPublicOnlyTestServer builds a server with health, readiness and the
-// public catalog routes only. It sets no development routes, so the public
-// routes prove that they need no authentication flag.
+// newPublicOnlyTestServer builds a full server with health, readiness, the
+// public catalog routes and the authenticated author routes. The public tests
+// send no credentials, so they prove that the public routes stay open while
+// the author routes need authentication.
 func newPublicOnlyTestServer(t *testing.T, f *fakePublicCoursePorts) *http.Server {
 	t.Helper()
 
@@ -94,6 +95,8 @@ func newPublicOnlyTestServer(t *testing.T, f *fakePublicCoursePorts) *http.Serve
 		Health:        testHealthCheck(),
 		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
 		PublicCourses: newTestPublicHandler(t, f),
+		Authenticator: newFakeAuthenticator(),
+		Courses:       newTestCourseHandler(t, newFakeCoursePorts()),
 		Logger:        testLogger(),
 	})
 	if err != nil {

@@ -18,9 +18,20 @@ import (
 
 const (
 	maxIDRunes      = 100
+	maxOwnerRunes   = 100
 	maxTitleRunes   = 200
 	maxSummaryRunes = 2000
 )
+
+// NewOwnerID validates the internal user ID of the author who owns a course.
+// The value is trimmed and must be 1 to 100 characters long.
+func NewOwnerID(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" || utf8.RuneCountInString(value) > maxOwnerRunes {
+		return "", customerrors.Invalid("course_owner_invalid", "course owner must be 1 to 100 characters")
+	}
+	return value, nil
+}
 
 // ID identifies one course.
 type ID struct {
@@ -105,6 +116,7 @@ func (s Status) IsValid() bool {
 // through the methods that check the rules.
 type Course struct {
 	id        ID
+	ownerID   string
 	title     Title
 	summary   Summary
 	status    Status
@@ -113,10 +125,15 @@ type Course struct {
 	updatedAt time.Time
 }
 
-// New builds an empty draft course.
-func New(id ID, title Title, summary Summary, now time.Time) (*Course, error) {
+// New builds an empty draft course owned by the author with the given
+// internal user ID.
+func New(id ID, ownerID string, title Title, summary Summary, now time.Time) (*Course, error) {
 	if id.IsZero() {
 		return nil, customerrors.Invalid("course_id_invalid", "course id must be set")
+	}
+	owner, err := NewOwnerID(ownerID)
+	if err != nil {
+		return nil, err
 	}
 	if title.IsZero() {
 		return nil, customerrors.Invalid("course_title_invalid", "course title must be set")
@@ -130,6 +147,7 @@ func New(id ID, title Title, summary Summary, now time.Time) (*Course, error) {
 
 	return &Course{
 		id:        id,
+		ownerID:   owner,
 		title:     title,
 		summary:   summary,
 		status:    StatusDraft,
@@ -143,8 +161,12 @@ func New(id ID, title Title, summary Summary, now time.Time) (*Course, error) {
 // known statuses, unique chapter IDs, unique and contiguous positions from 1
 // to N, ordered timestamps, and a published course that has at least one
 // chapter and only published chapters. Bad stored data is rejected.
+//
+// ownerID may be empty for rows stored before ownership existed. Such rows
+// belong to no author and are not visible on the author path.
 func Restore(
 	id ID,
+	ownerID string,
 	title Title,
 	summary Summary,
 	status Status,
@@ -153,6 +175,12 @@ func Restore(
 ) (*Course, error) {
 	if id.IsZero() {
 		return nil, customerrors.Invalid("course_id_invalid", "course id must be set")
+	}
+	owner := strings.TrimSpace(ownerID)
+	if owner != "" {
+		if _, err := NewOwnerID(owner); err != nil {
+			return nil, err
+		}
 	}
 	if title.IsZero() {
 		return nil, customerrors.Invalid("course_title_invalid", "course title must be set")
@@ -198,6 +226,7 @@ func Restore(
 
 	return &Course{
 		id:        id,
+		ownerID:   owner,
 		title:     title,
 		summary:   summary,
 		status:    status,
@@ -222,6 +251,16 @@ func checkStoredChapter(ch chapter.Chapter) error {
 
 // ID returns the identity of the course.
 func (c *Course) ID() ID { return c.id }
+
+// OwnerID returns the internal user ID of the author who owns the course. It
+// is empty only for rows stored before ownership existed.
+func (c *Course) OwnerID() string { return c.ownerID }
+
+// IsOwnedBy reports whether the course belongs to the given internal user
+// ID. An unowned course belongs to nobody.
+func (c *Course) IsOwnedBy(userID string) bool {
+	return c.ownerID != "" && c.ownerID == strings.TrimSpace(userID)
+}
 
 // Title returns the title of the course.
 func (c *Course) Title() Title { return c.title }

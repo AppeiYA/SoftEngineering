@@ -25,12 +25,15 @@ func NewUnpublishChapter(repo outbound.CourseRepository, clock func() time.Time)
 // UnpublishChapter unpublishes the chapter through the course. The course
 // rejects the change while the course itself is published.
 func (u *UnpublishChapter) UnpublishChapter(ctx context.Context, in inbound.UnpublishChapterInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	chapterID, err := chapter.NewID(in.ChapterID)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

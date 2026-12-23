@@ -34,6 +34,23 @@ type Config struct {
 	HTTP        HTTP
 	Log         Log
 	Database    Database
+	Auth        Auth
+}
+
+// Auth modes. "none" leaves authentication unconfigured, so the API refuses
+// to start because the author routes must not be exposed without auth.
+const (
+	AuthModeNone   = "none"
+	AuthModeStatic = "static"
+)
+
+// Auth holds the authentication settings. Mode selects the identity
+// verifier adapter. StaticTokens is the token list for the local static
+// verifier: entries separated by ";", each
+// "token:subject:email:displayName:roles".
+type Auth struct {
+	Mode         string
+	StaticTokens string
 }
 
 // Database holds the PostgreSQL settings. URL is empty when the database is
@@ -127,6 +144,15 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	authMode := strings.ToLower(readString("AUTH_MODE", AuthModeNone))
+	if authMode != AuthModeNone && authMode != AuthModeStatic {
+		return Config{}, fmt.Errorf("config: AUTH_MODE %q is not one of none, static", authMode)
+	}
+	authTokens := readRawString("AUTH_STATIC_TOKENS")
+	if authMode == AuthModeStatic && strings.TrimSpace(authTokens) == "" {
+		return Config{}, fmt.Errorf("config: AUTH_STATIC_TOKENS is required when AUTH_MODE=static")
+	}
+
 	return Config{
 		Env:         env,
 		ServiceName: readString("APP_NAME", "seplatform-api"),
@@ -149,6 +175,10 @@ func Load() (Config, error) {
 			MinConns:       dbMinConns,
 			ConnectTimeout: dbConnectTimeout,
 		},
+		Auth: Auth{
+			Mode:         authMode,
+			StaticTokens: authTokens,
+		},
 	}, nil
 }
 
@@ -156,6 +186,16 @@ func readString(key, fallback string) string {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {
 		return fallback
+	}
+	return value
+}
+
+// readRawString reads a value without trimming, so a format that uses
+// spacing stays exactly as configured. A value of only spaces counts as empty.
+func readRawString(key string) string {
+	value := os.Getenv(key)
+	if strings.TrimSpace(value) == "" {
+		return ""
 	}
 	return value
 }

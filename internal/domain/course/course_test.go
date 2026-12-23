@@ -67,7 +67,7 @@ func mustPosition(t *testing.T, n int) chapter.Position {
 
 func newCourse(t *testing.T) *course.Course {
 	t.Helper()
-	c, err := course.New(mustCourseID(t, "course-1"), mustCourseTitle(t, "  Go Basics  "), mustSummary(t, "First course"), base)
+	c, err := course.New(mustCourseID(t, "course-1"), "user-1", mustCourseTitle(t, "  Go Basics  "), mustSummary(t, "First course"), base)
 	if err != nil {
 		t.Fatalf("new course: %v", err)
 	}
@@ -207,18 +207,28 @@ func TestNewCourse(t *testing.T) {
 	if !c.CreatedAt().Equal(base) || !c.UpdatedAt().Equal(base) {
 		t.Errorf("times = %v/%v, want %v", c.CreatedAt(), c.UpdatedAt(), base)
 	}
+	if c.OwnerID() != "user-1" {
+		t.Errorf("owner = %q, want user-1", c.OwnerID())
+	}
+	if !c.IsOwnedBy("user-1") || c.IsOwnedBy("user-2") || c.IsOwnedBy("") {
+		t.Errorf("ownership checks failed for owner %q", c.OwnerID())
+	}
 }
 
 func TestNewCourseRejectsInvalidInput(t *testing.T) {
-	_, err := course.New(course.ID{}, mustCourseTitle(t, "Go"), mustSummary(t, ""), base)
+	_, err := course.New(course.ID{}, "user-1", mustCourseTitle(t, "Go"), mustSummary(t, ""), base)
 	wantKind(t, err, customerrors.KindInvalid)
 	wantCode(t, err, "course_id_invalid")
 
-	_, err = course.New(mustCourseID(t, "course-1"), course.Title{}, mustSummary(t, ""), base)
+	_, err = course.New(mustCourseID(t, "course-1"), "  ", mustCourseTitle(t, "Go"), mustSummary(t, ""), base)
+	wantKind(t, err, customerrors.KindInvalid)
+	wantCode(t, err, "course_owner_invalid")
+
+	_, err = course.New(mustCourseID(t, "course-1"), "user-1", course.Title{}, mustSummary(t, ""), base)
 	wantKind(t, err, customerrors.KindInvalid)
 	wantCode(t, err, "course_title_invalid")
 
-	_, err = course.New(mustCourseID(t, "course-1"), mustCourseTitle(t, "Go"), mustSummary(t, ""), time.Time{})
+	_, err = course.New(mustCourseID(t, "course-1"), "user-1", mustCourseTitle(t, "Go"), mustSummary(t, ""), time.Time{})
 	wantKind(t, err, customerrors.KindInvalid)
 	wantCode(t, err, "course_timestamp_invalid")
 
@@ -488,6 +498,7 @@ func TestRestoreValidPublishedCourse(t *testing.T) {
 
 	c, err := course.Restore(
 		mustCourseID(t, "course-1"),
+		"user-1",
 		mustCourseTitle(t, "Go Basics"),
 		mustSummary(t, "First course"),
 		course.StatusPublished,
@@ -610,6 +621,7 @@ func TestRestoreRejectsInvalidState(t *testing.T) {
 
 			_, err := course.Restore(
 				mustCourseID(t, "course-1"),
+				"user-1",
 				mustCourseTitle(t, "Go Basics"),
 				mustSummary(t, ""),
 				tt.status,
@@ -626,6 +638,7 @@ func TestRestoreRejectsInvalidState(t *testing.T) {
 func TestRestoreRejectsZeroTimestamps(t *testing.T) {
 	_, err := course.Restore(
 		mustCourseID(t, "course-1"),
+		"user-1",
 		mustCourseTitle(t, "Go Basics"),
 		mustSummary(t, ""),
 		course.StatusDraft,
@@ -638,11 +651,11 @@ func TestRestoreRejectsZeroTimestamps(t *testing.T) {
 }
 
 func TestRestoreRejectsBadIdentifiers(t *testing.T) {
-	_, err := course.Restore(course.ID{}, mustCourseTitle(t, "Go"), mustSummary(t, ""), course.StatusDraft, nil, base, base)
+	_, err := course.Restore(course.ID{}, "user-1", mustCourseTitle(t, "Go"), mustSummary(t, ""), course.StatusDraft, nil, base, base)
 	wantKind(t, err, customerrors.KindInvalid)
 	wantCode(t, err, "course_id_invalid")
 
-	_, err = course.Restore(mustCourseID(t, "course-1"), course.Title{}, mustSummary(t, ""), course.StatusDraft, nil, base, base)
+	_, err = course.Restore(mustCourseID(t, "course-1"), "user-1", course.Title{}, mustSummary(t, ""), course.StatusDraft, nil, base, base)
 	wantKind(t, err, customerrors.KindInvalid)
 	wantCode(t, err, "course_title_invalid")
 }

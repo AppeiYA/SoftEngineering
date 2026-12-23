@@ -30,12 +30,12 @@ func NewPublishedCourseRepository(db DB) *PublishedCourseRepository {
 }
 
 const selectPublishedCourseSQL = `
-SELECT id, title, summary, status, version, created_at, updated_at
+SELECT id, COALESCE(owner_id, ''), title, summary, status, version, created_at, updated_at
   FROM courses
  WHERE id = $1 AND status = 'published'`
 
 const selectPublishedCoursePageSQL = `
-SELECT id, title, summary, status, version, created_at, updated_at
+SELECT id, COALESCE(owner_id, ''), title, summary, status, version, created_at, updated_at
   FROM courses
  WHERE status = 'published'
  ORDER BY created_at DESC, id

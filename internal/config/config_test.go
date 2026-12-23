@@ -25,6 +25,8 @@ var configKeys = []string{
 	"DB_MIN_CONNS",
 	"DB_CONNECT_TIMEOUT",
 	"DATABASE_URL",
+	"AUTH_MODE",
+	"AUTH_STATIC_TOKENS",
 }
 
 func clearEnv(t *testing.T) {
@@ -69,6 +71,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Database.MaxConns != 10 || cfg.Database.MinConns != 0 || cfg.Database.ConnectTimeout != 5*time.Second {
 		t.Errorf("database pool = max %d min %d timeout %s, want 10/0/5s", cfg.Database.MaxConns, cfg.Database.MinConns, cfg.Database.ConnectTimeout)
 	}
+	if cfg.Auth.Mode != config.AuthModeNone || cfg.Auth.StaticTokens != "" {
+		t.Errorf("auth = %q/%q, want none with no tokens", cfg.Auth.Mode, cfg.Auth.StaticTokens)
+	}
 }
 
 func TestLoadReadsValues(t *testing.T) {
@@ -88,6 +93,8 @@ func TestLoadReadsValues(t *testing.T) {
 	t.Setenv("DB_MAX_CONNS", "20")
 	t.Setenv("DB_MIN_CONNS", "2")
 	t.Setenv("DB_CONNECT_TIMEOUT", "7s")
+	t.Setenv("AUTH_MODE", "static")
+	t.Setenv("AUTH_STATIC_TOKENS", "dev-alice:alice:alice@example.com:Alice:author")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -118,6 +125,9 @@ func TestLoadReadsValues(t *testing.T) {
 	if cfg.Database.MaxConns != 20 || cfg.Database.MinConns != 2 || cfg.Database.ConnectTimeout != 7*time.Second {
 		t.Errorf("database pool = max %d min %d timeout %s, want 20/2/7s", cfg.Database.MaxConns, cfg.Database.MinConns, cfg.Database.ConnectTimeout)
 	}
+	if cfg.Auth.Mode != config.AuthModeStatic || cfg.Auth.StaticTokens != "dev-alice:alice:alice@example.com:Alice:author" {
+		t.Errorf("auth = %q/%q, want static with the configured tokens", cfg.Auth.Mode, cfg.Auth.StaticTokens)
+	}
 }
 
 func TestLoadRejectsInvalidValues(t *testing.T) {
@@ -139,6 +149,8 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "max conns", key: "DB_MAX_CONNS", value: "0", wantErr: "DB_MAX_CONNS"},
 		{name: "min conns above max", key: "DB_MIN_CONNS", value: "11", wantErr: "DB_MIN_CONNS"},
 		{name: "connect timeout", key: "DB_CONNECT_TIMEOUT", value: "soon", wantErr: "DB_CONNECT_TIMEOUT"},
+		{name: "auth mode", key: "AUTH_MODE", value: "oidc", wantErr: "AUTH_MODE"},
+		{name: "static mode without tokens", key: "AUTH_MODE", value: "static", wantErr: "AUTH_STATIC_TOKENS"},
 	}
 
 	for _, tc := range cases {

@@ -13,10 +13,13 @@ import (
 	"time"
 
 	httpadapter "github.com/seplatform/backend/internal/adapters/inbound/http"
+	"github.com/seplatform/backend/internal/adapters/outbound/authstatic"
 	"github.com/seplatform/backend/internal/adapters/outbound/idgen"
 	"github.com/seplatform/backend/internal/adapters/outbound/logging"
 	"github.com/seplatform/backend/internal/adapters/outbound/postgres"
 	"github.com/seplatform/backend/internal/config"
+	"github.com/seplatform/backend/internal/ports/inbound"
+	authusecase "github.com/seplatform/backend/internal/usecases/auth"
 	catalogusecase "github.com/seplatform/backend/internal/usecases/catalog"
 	courseusecase "github.com/seplatform/backend/internal/usecases/course"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
@@ -49,9 +52,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Phase 1 wires only the PostgreSQL pool and the Course adapters. Lesson,
-	// source, extraction, job queue and worker adapters are wired in their
-	// own phases.
+	// Phase 3 wires the PostgreSQL pool, the user repository, the identity
+	// verifier, the Course adapters and the auth use case. Lesson, source,
+	// extraction, job queue and worker adapters are wired in their own phases.
 	pool, err := postgres.OpenPool(
 		ctx,
 		cfg.Database.URL,
@@ -70,6 +73,24 @@ func run() error {
 	publishedReader := postgres.NewPublishedCourseRepository(pool)
 	ids := idgen.NewUUIDGenerator()
 	clock := time.Now
+
+	// Authentication is required: without a verifier the HTTP server refuses
+	// to register the author routes. A hosted OIDC verifier is another adapter
+	// behind the same port.
+	var authenticator inbound.Authenticator
+	switch cfg.Auth.Mode {
+	case config.AuthModeStatic:
+		verifier, err := authstatic.NewStaticVerifier(cfg.Auth.StaticTokens)
+		if err != nil {
+			return err
+		}
+		userRepo := postgres.NewUserRepository(pool)
+		authenticator = authusecase.NewAuthenticate(verifier, userRepo, ids, clock)
+	case config.AuthModeNone:
+		return fmt.Errorf("config: AUTH_MODE is not configured; authentication is required to protect the author routes (%s)", strings.Join(httpadapter.AuthorCourseRoutes(), ", "))
+	default:
+		return fmt.Errorf("config: AUTH_MODE %q is not supported", cfg.Auth.Mode)
+	}
 
 	courseHandler, err := httpadapter.NewCourseHandler(httpadapter.CourseDependencies{
 		Create:           courseusecase.NewCreateCourse(courseRepo, ids, clock),
@@ -110,6 +131,7 @@ func run() error {
 		Health:        healthCheck,
 		Readiness:     readiness,
 		PublicCourses: publicCourseHandler,
+		Authenticator: authenticator,
 		Courses:       courseHandler,
 		Logger:        logger,
 	})

@@ -25,12 +25,15 @@ func NewPublishChapter(repo outbound.CourseRepository, clock func() time.Time) *
 // PublishChapter publishes the chapter through the course. A chapter may be
 // published while the course is a draft.
 func (u *PublishChapter) PublishChapter(ctx context.Context, in inbound.PublishChapterInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	chapterID, err := chapter.NewID(in.ChapterID)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
