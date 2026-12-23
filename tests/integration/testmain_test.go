@@ -13,6 +13,7 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	pgadapter "github.com/seplatform/backend/internal/adapters/outbound/postgres"
@@ -36,6 +37,16 @@ func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	if err := dockerAvailable(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "postgres integration tests skipped: Docker is not available: %v\n", err)
+		if os.Getenv("REQUIRE_DOCKER_TESTS") == "1" {
+			fmt.Fprintln(os.Stderr, "REQUIRE_DOCKER_TESTS=1 is set, so the suite fails instead of skipping")
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stderr, "start Docker and run: go test ./tests/integration -count=1")
+		os.Exit(0)
+	}
+
 	db, err := setupTestDatabase(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "postgres integration tests: %v\n", err)
@@ -53,6 +64,23 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+// dockerAvailable checks that the Docker daemon answers. The integration suite
+// skips when Docker is missing, unless REQUIRE_DOCKER_TESTS=1 asks for a failure.
+func dockerAvailable(ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("docker provider check failed: %v", r)
+		}
+	}()
+	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	provider, err := testcontainers.NewDockerProvider()
+	if err != nil {
+		return err
+	}
+	return provider.Health(checkCtx)
 }
 
 func setupTestDatabase(ctx context.Context) (*testDatabase, error) {
