@@ -84,7 +84,7 @@ func newTestCourse(t *testing.T, rawID string, chapters int, published bool, cre
 	if err != nil {
 		t.Fatalf("build course id: %v", err)
 	}
-	c, err := domaincourse.New(id, title, summary, createdAt)
+	c, err := domaincourse.New(id, "user-1", title, summary, createdAt)
 	if err != nil {
 		t.Fatalf("new course: %v", err)
 	}

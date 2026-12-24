@@ -27,6 +27,13 @@ func NewCreateCourse(repo outbound.CourseRepository, ids outbound.IDGenerator, c
 
 // Create validates the input, builds the aggregate and stores it.
 func (u *CreateCourse) Create(ctx context.Context, in inbound.CreateCourseInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
+	ownerID, err := domaincourse.NewOwnerID(in.Actor.UserID)
+	if err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	title, err := domaincourse.NewTitle(in.Title)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
@@ -45,7 +52,7 @@ func (u *CreateCourse) Create(ctx context.Context, in inbound.CreateCourseInput)
 		return inbound.CourseDetailView{}, err
 	}
 
-	c, err := domaincourse.New(id, title, summary, changeTime(u.clock))
+	c, err := domaincourse.New(id, ownerID, title, summary, changeTime(u.clock))
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

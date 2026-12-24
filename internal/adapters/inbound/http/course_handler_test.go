@@ -6,6 +6,7 @@ import (
 	"io"
 	nethttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,42 @@ import (
 )
 
 var testTime = time.Date(2026, time.December, 12, 10, 0, 0, 0, time.UTC)
+
+// Test tokens and identities served by fakeAuthenticator. The default token
+// is an author who owns the seeded course.
+const (
+	testAuthorToken      = "author-token"
+	testStudentToken     = "student-token"
+	testOtherAuthorToken = "other-author-token"
+)
+
+var (
+	testAuthorIdentity      = inbound.Identity{UserID: "user-1", Roles: []inbound.Role{inbound.RoleStudent, inbound.RoleAuthor}}
+	testStudentIdentity     = inbound.Identity{UserID: "user-2", Roles: []inbound.Role{inbound.RoleStudent}}
+	testOtherAuthorIdentity = inbound.Identity{UserID: "user-3", Roles: []inbound.Role{inbound.RoleStudent, inbound.RoleAuthor}}
+)
+
+// fakeAuthenticator maps a static token to an identity. An unknown token
+// returns the same public error as the real authentication use case.
+type fakeAuthenticator struct {
+	identities map[string]inbound.Identity
+}
+
+func newFakeAuthenticator() *fakeAuthenticator {
+	return &fakeAuthenticator{identities: map[string]inbound.Identity{
+		testAuthorToken:      testAuthorIdentity,
+		testStudentToken:     testStudentIdentity,
+		testOtherAuthorToken: testOtherAuthorIdentity,
+	}}
+}
+
+func (a *fakeAuthenticator) Authenticate(_ context.Context, credential string) (inbound.Identity, error) {
+	identity, ok := a.identities[credential]
+	if !ok {
+		return inbound.Identity{}, customerrors.Unauthorized("invalid_token", "the token is not valid")
+	}
+	return identity, nil
+}
 
 func sampleView(version int64) inbound.CourseDetailView {
 	return inbound.CourseDetailView{
@@ -188,11 +225,11 @@ func newCourseTestServer(t *testing.T, f *fakeCoursePorts, env config.Environmen
 		Health:        testHealthCheck(),
 		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
 		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+		Authenticator: newFakeAuthenticator(),
 		Courses:       newTestCourseHandler(t, f),
+		PublicLessons: newTestPublicLessonHandler(t),
+		Lessons:       newTestLessonHandler(t),
 		Logger:        testLogger(),
-	}
-	if env != config.Development {
-		deps.AllowDevelopmentRoutes = true
 	}
 
 	server, err := http.NewServer(testConfig(env), deps)
@@ -208,7 +245,15 @@ type responseResult struct {
 	body   []byte
 }
 
+// send sends a request with the default author token. A test that needs
+// another caller uses sendAs; a test that needs no token calls sendAs with an
+// empty token.
 func send(t *testing.T, server *http.Server, method, path, body string, headers map[string]string) responseResult {
+	t.Helper()
+	return sendAs(t, server, testAuthorToken, method, path, body, headers)
+}
+
+func sendAs(t *testing.T, server *http.Server, token, method, path, body string, headers map[string]string) responseResult {
 	t.Helper()
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -217,6 +262,11 @@ func send(t *testing.T, server *http.Server, method, path, body string, headers 
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
+	}
+	if token != "" {
+		if _, set := headers["Authorization"]; !set {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 
 	resp, err := server.App().Test(req)
@@ -300,18 +350,18 @@ func ifMatch(value string) map[string]string {
 func allRouteCases() []routeCase {
 	match := ifMatch(`"course-2"`)
 	return []routeCase{
-		{name: "create course", method: nethttp.MethodPost, path: "/courses", body: `{"title":"Go Basics","summary":"An introduction."}`, wantStatus: nethttp.StatusCreated, wantETag: `"course-1"`, wantVersion: 1, wantOp: "Create"},
-		{name: "list courses", method: nethttp.MethodGet, path: "/courses?page=2&pageSize=5", wantStatus: nethttp.StatusOK, wantOp: "List"},
-		{name: "get course", method: nethttp.MethodGet, path: "/courses/course-1", wantStatus: nethttp.StatusOK, wantETag: `"course-2"`, wantVersion: 2, wantOp: "Get"},
-		{name: "update details", method: nethttp.MethodPatch, path: "/courses/course-1", body: `{"title":"New title"}`, headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "UpdateDetails"},
-		{name: "add chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters", body: `{"title":"New chapter"}`, headers: match, wantStatus: nethttp.StatusCreated, wantETag: `"course-3"`, wantVersion: 3, wantOp: "AddChapter"},
-		{name: "rename chapter", method: nethttp.MethodPatch, path: "/courses/course-1/chapters/chapter-1", body: `{"title":"Renamed"}`, headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "RenameChapter"},
-		{name: "move chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters/chapter-1/move", body: `{"position":2}`, headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "MoveChapter"},
-		{name: "remove chapter", method: nethttp.MethodDelete, path: "/courses/course-1/chapters/chapter-1", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "RemoveChapter"},
-		{name: "publish chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters/chapter-1/publish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "PublishChapter"},
-		{name: "unpublish chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters/chapter-1/unpublish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "UnpublishChapter"},
-		{name: "publish course", method: nethttp.MethodPost, path: "/courses/course-1/publish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "PublishCourse"},
-		{name: "unpublish course", method: nethttp.MethodPost, path: "/courses/course-1/unpublish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "UnpublishCourse"},
+		{name: "create course", method: nethttp.MethodPost, path: "/me/courses", body: `{"title":"Go Basics","summary":"An introduction."}`, wantStatus: nethttp.StatusCreated, wantETag: `"course-1"`, wantVersion: 1, wantOp: "Create"},
+		{name: "list courses", method: nethttp.MethodGet, path: "/me/courses?page=2&pageSize=5", wantStatus: nethttp.StatusOK, wantOp: "List"},
+		{name: "get course", method: nethttp.MethodGet, path: "/me/courses/course-1", wantStatus: nethttp.StatusOK, wantETag: `"course-2"`, wantVersion: 2, wantOp: "Get"},
+		{name: "update details", method: nethttp.MethodPatch, path: "/me/courses/course-1", body: `{"title":"New title"}`, headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "UpdateDetails"},
+		{name: "add chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters", body: `{"title":"New chapter"}`, headers: match, wantStatus: nethttp.StatusCreated, wantETag: `"course-3"`, wantVersion: 3, wantOp: "AddChapter"},
+		{name: "rename chapter", method: nethttp.MethodPatch, path: "/me/courses/course-1/chapters/chapter-1", body: `{"title":"Renamed"}`, headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "RenameChapter"},
+		{name: "move chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters/chapter-1/move", body: `{"position":2}`, headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "MoveChapter"},
+		{name: "remove chapter", method: nethttp.MethodDelete, path: "/me/courses/course-1/chapters/chapter-1", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "RemoveChapter"},
+		{name: "publish chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters/chapter-1/publish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "PublishChapter"},
+		{name: "unpublish chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters/chapter-1/unpublish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "UnpublishChapter"},
+		{name: "publish course", method: nethttp.MethodPost, path: "/me/courses/course-1/publish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "PublishCourse"},
+		{name: "unpublish course", method: nethttp.MethodPost, path: "/me/courses/course-1/unpublish", headers: match, wantStatus: nethttp.StatusOK, wantETag: `"course-3"`, wantVersion: 3, wantOp: "UnpublishCourse"},
 	}
 }
 
@@ -365,12 +415,12 @@ func TestCreateCourseHandlerInput(t *testing.T) {
 	f := newFakeCoursePorts()
 	server := newCourseTestServer(t, f, config.Development)
 
-	res := send(t, server, nethttp.MethodPost, "/courses", `{"title":"Go Basics","summary":"An introduction."}`, nil)
+	res := send(t, server, nethttp.MethodPost, "/me/courses", `{"title":"Go Basics","summary":"An introduction."}`, nil)
 	if res.status != nethttp.StatusCreated {
 		t.Fatalf("status = %d, want 201 (body %s)", res.status, res.body)
 	}
-	want := inbound.CreateCourseInput{Title: "Go Basics", Summary: "An introduction."}
-	if f.lastInput != want {
+	want := inbound.CreateCourseInput{Actor: testAuthorIdentity, Title: "Go Basics", Summary: "An introduction."}
+	if !reflect.DeepEqual(f.lastInput, want) {
 		t.Fatalf("input = %+v, want %+v", f.lastInput, want)
 	}
 }
@@ -379,12 +429,12 @@ func TestListCoursesHandlerInputAndResponse(t *testing.T) {
 	f := newFakeCoursePorts()
 	server := newCourseTestServer(t, f, config.Development)
 
-	res := send(t, server, nethttp.MethodGet, "/courses?page=2&pageSize=5", "", nil)
+	res := send(t, server, nethttp.MethodGet, "/me/courses?page=2&pageSize=5", "", nil)
 	if res.status != nethttp.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", res.status, res.body)
 	}
-	want := inbound.ListCoursesInput{Page: 2, PageSize: 5}
-	if f.lastInput != want {
+	want := inbound.ListCoursesInput{Actor: testAuthorIdentity, Page: 2, PageSize: 5}
+	if !reflect.DeepEqual(f.lastInput, want) {
 		t.Fatalf("input = %+v, want %+v", f.lastInput, want)
 	}
 
@@ -401,7 +451,7 @@ func TestListCoursesHandlerInputAndResponse(t *testing.T) {
 }
 
 func TestListCoursesRejectsNonIntegerQuery(t *testing.T) {
-	for _, path := range []string{"/courses?page=abc", "/courses?pageSize=1.5"} {
+	for _, path := range []string{"/me/courses?page=abc", "/me/courses?pageSize=1.5"} {
 		f := newFakeCoursePorts()
 		server := newCourseTestServer(t, f, config.Development)
 
@@ -438,7 +488,7 @@ func checkExpectedVersion(t *testing.T, got, want int64) {
 func mutationCases() []mutationCase {
 	return []mutationCase{
 		{
-			name: "update details", method: nethttp.MethodPatch, path: "/courses/course-1",
+			name: "update details", method: nethttp.MethodPatch, path: "/me/courses/course-1",
 			body: `{"title":"New title","summary":"New summary"}`, wantStatus: nethttp.StatusOK, wantOp: "UpdateDetails",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.UpdateCourseDetailsInput)
@@ -455,7 +505,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "add chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters",
+			name: "add chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters",
 			body: `{"title":"New chapter"}`, wantStatus: nethttp.StatusCreated, wantOp: "AddChapter",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.AddChapterInput)
@@ -469,7 +519,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "rename chapter", method: nethttp.MethodPatch, path: "/courses/course-1/chapters/chapter-1",
+			name: "rename chapter", method: nethttp.MethodPatch, path: "/me/courses/course-1/chapters/chapter-1",
 			body: `{"title":"Renamed"}`, wantStatus: nethttp.StatusOK, wantOp: "RenameChapter",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.RenameChapterInput)
@@ -483,7 +533,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "move chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters/chapter-1/move",
+			name: "move chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters/chapter-1/move",
 			body: `{"position":2}`, wantStatus: nethttp.StatusOK, wantOp: "MoveChapter",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.MoveChapterInput)
@@ -497,7 +547,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "remove chapter", method: nethttp.MethodDelete, path: "/courses/course-1/chapters/chapter-1",
+			name: "remove chapter", method: nethttp.MethodDelete, path: "/me/courses/course-1/chapters/chapter-1",
 			wantStatus: nethttp.StatusOK, wantOp: "RemoveChapter",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.RemoveChapterInput)
@@ -511,7 +561,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "publish chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters/chapter-1/publish",
+			name: "publish chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters/chapter-1/publish",
 			wantStatus: nethttp.StatusOK, wantOp: "PublishChapter",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.PublishChapterInput)
@@ -525,7 +575,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "unpublish chapter", method: nethttp.MethodPost, path: "/courses/course-1/chapters/chapter-1/unpublish",
+			name: "unpublish chapter", method: nethttp.MethodPost, path: "/me/courses/course-1/chapters/chapter-1/unpublish",
 			wantStatus: nethttp.StatusOK, wantOp: "UnpublishChapter",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.UnpublishChapterInput)
@@ -539,7 +589,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "publish course", method: nethttp.MethodPost, path: "/courses/course-1/publish",
+			name: "publish course", method: nethttp.MethodPost, path: "/me/courses/course-1/publish",
 			wantStatus: nethttp.StatusOK, wantOp: "PublishCourse",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.PublishCourseInput)
@@ -553,7 +603,7 @@ func mutationCases() []mutationCase {
 			},
 		},
 		{
-			name: "unpublish course", method: nethttp.MethodPost, path: "/courses/course-1/unpublish",
+			name: "unpublish course", method: nethttp.MethodPost, path: "/me/courses/course-1/unpublish",
 			wantStatus: nethttp.StatusOK, wantOp: "UnpublishCourse",
 			check: func(t *testing.T, in any) {
 				v, ok := in.(inbound.UnpublishCourseInput)
@@ -616,7 +666,7 @@ func TestMutationBodyExpectedVersion(t *testing.T) {
 	f := newFakeCoursePorts()
 	server := newCourseTestServer(t, f, config.Development)
 
-	res := send(t, server, nethttp.MethodPatch, "/courses/course-1", `{"title":"New title","expectedVersion":2}`, nil)
+	res := send(t, server, nethttp.MethodPatch, "/me/courses/course-1", `{"title":"New title","expectedVersion":2}`, nil)
 	if res.status != nethttp.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", res.status, res.body)
 	}
@@ -631,7 +681,7 @@ func TestMutationAcceptsMatchingIfMatchAndBody(t *testing.T) {
 	f := newFakeCoursePorts()
 	server := newCourseTestServer(t, f, config.Development)
 
-	res := send(t, server, nethttp.MethodPatch, "/courses/course-1", `{"title":"New title","expectedVersion":2}`, ifMatch(`"course-2"`))
+	res := send(t, server, nethttp.MethodPatch, "/me/courses/course-1", `{"title":"New title","expectedVersion":2}`, ifMatch(`"course-2"`))
 	if res.status != nethttp.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", res.status, res.body)
 	}
@@ -641,7 +691,7 @@ func TestMutationRejectsMismatchedIfMatchAndBody(t *testing.T) {
 	f := newFakeCoursePorts()
 	server := newCourseTestServer(t, f, config.Development)
 
-	res := send(t, server, nethttp.MethodPatch, "/courses/course-1", `{"title":"New title","expectedVersion":1}`, ifMatch(`"course-2"`))
+	res := send(t, server, nethttp.MethodPatch, "/me/courses/course-1", `{"title":"New title","expectedVersion":1}`, ifMatch(`"course-2"`))
 	if res.status != nethttp.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (body %s)", res.status, res.body)
 	}
@@ -678,7 +728,7 @@ func TestMutationRejectsInvalidVersionValues(t *testing.T) {
 			if tc.header != "" {
 				headers = ifMatch(tc.header)
 			}
-			res := send(t, server, nethttp.MethodPatch, "/courses/course-1", tc.body, headers)
+			res := send(t, server, nethttp.MethodPatch, "/me/courses/course-1", tc.body, headers)
 
 			if res.status != nethttp.StatusBadRequest {
 				t.Fatalf("status = %d, want 400 (body %s)", res.status, res.body)
@@ -700,14 +750,14 @@ func TestInvalidRequestBodiesAreRejected(t *testing.T) {
 		path   string
 		body   string
 	}{
-		{name: "empty body", method: nethttp.MethodPost, path: "/courses", body: ""},
-		{name: "blank body", method: nethttp.MethodPost, path: "/courses", body: "   "},
-		{name: "broken json", method: nethttp.MethodPost, path: "/courses", body: `{"title":`},
-		{name: "unknown field", method: nethttp.MethodPost, path: "/courses", body: `{"title":"Go","bogus":1}`},
-		{name: "trailing data", method: nethttp.MethodPost, path: "/courses", body: `{"title":"Go"}{"title":"X"}`},
-		{name: "wrong type", method: nethttp.MethodPost, path: "/courses", body: `{"title":123}`},
-		{name: "wrong expected version type", method: nethttp.MethodPatch, path: "/courses/course-1", body: `{"title":"New","expectedVersion":"two"}`},
-		{name: "array instead of object", method: nethttp.MethodPost, path: "/courses", body: `[]`},
+		{name: "empty body", method: nethttp.MethodPost, path: "/me/courses", body: ""},
+		{name: "blank body", method: nethttp.MethodPost, path: "/me/courses", body: "   "},
+		{name: "broken json", method: nethttp.MethodPost, path: "/me/courses", body: `{"title":`},
+		{name: "unknown field", method: nethttp.MethodPost, path: "/me/courses", body: `{"title":"Go","bogus":1}`},
+		{name: "trailing data", method: nethttp.MethodPost, path: "/me/courses", body: `{"title":"Go"}{"title":"X"}`},
+		{name: "wrong type", method: nethttp.MethodPost, path: "/me/courses", body: `{"title":123}`},
+		{name: "wrong expected version type", method: nethttp.MethodPatch, path: "/me/courses/course-1", body: `{"title":"New","expectedVersion":"two"}`},
+		{name: "array instead of object", method: nethttp.MethodPost, path: "/me/courses", body: `[]`},
 	}
 
 	for _, tc := range cases {
@@ -740,6 +790,8 @@ func TestErrorKindsMapToStatuses(t *testing.T) {
 		wantMsg    string
 	}{
 		{name: "invalid", err: customerrors.Invalid("bad_input", "the input is bad"), wantStatus: nethttp.StatusBadRequest, wantCode: "bad_input", wantMsg: "the input is bad"},
+		{name: "unauthorized", err: customerrors.Unauthorized("invalid_token", "the token is not valid"), wantStatus: nethttp.StatusUnauthorized, wantCode: "invalid_token", wantMsg: "the token is not valid"},
+		{name: "forbidden", err: customerrors.Forbidden("author_role_required", "the author role is required"), wantStatus: nethttp.StatusForbidden, wantCode: "author_role_required", wantMsg: "the author role is required"},
 		{name: "not found", err: customerrors.NotFound("course_not_found", "course was not found"), wantStatus: nethttp.StatusNotFound, wantCode: "course_not_found", wantMsg: "course was not found"},
 		{name: "conflict", err: customerrors.Conflict("course_conflict", "course changed"), wantStatus: nethttp.StatusConflict, wantCode: "course_conflict", wantMsg: "course changed"},
 		{name: "unavailable", err: customerrors.Unavailable("not_ready", "service is not ready"), wantStatus: nethttp.StatusServiceUnavailable, wantCode: "not_ready", wantMsg: "service is not ready"},
@@ -754,7 +806,7 @@ func TestErrorKindsMapToStatuses(t *testing.T) {
 			}
 			server := newCourseTestServer(t, f, config.Development)
 
-			res := send(t, server, nethttp.MethodGet, "/courses/course-1", "", nil)
+			res := send(t, server, nethttp.MethodGet, "/me/courses/course-1", "", nil)
 			if res.status != tc.wantStatus {
 				t.Fatalf("status = %d, want %d (body %s)", res.status, tc.wantStatus, res.body)
 			}
@@ -776,7 +828,7 @@ func TestRemoveChapterReturnsChapterHasLessonsConflict(t *testing.T) {
 	}
 	server := newCourseTestServer(t, f, config.Development)
 
-	res := send(t, server, nethttp.MethodDelete, "/courses/course-1/chapters/chapter-1", "", ifMatch(`"course-2"`))
+	res := send(t, server, nethttp.MethodDelete, "/me/courses/course-1/chapters/chapter-1", "", ifMatch(`"course-2"`))
 	if res.status != nethttp.StatusConflict {
 		t.Fatalf("status = %d, want 409 (body %s)", res.status, res.body)
 	}
@@ -785,77 +837,143 @@ func TestRemoveChapterReturnsChapterHasLessonsConflict(t *testing.T) {
 	}
 }
 
-func TestProductionStartupFailsWithoutAuthentication(t *testing.T) {
+func TestStartupFailsWithoutAuthentication(t *testing.T) {
 	handler := newTestCourseHandler(t, newFakeCoursePorts())
 
-	server, err := http.NewServer(testConfig(config.Production), http.Dependencies{
-		Health:        testHealthCheck(),
-		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
-		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
-		Courses:       handler,
-		Logger:        testLogger(),
-	})
-	if err == nil {
-		t.Fatal("expected production startup to fail without an authentication adapter, got nil")
-	}
-	if server != nil {
-		t.Fatal("expected no server when production startup fails")
-	}
-	message := err.Error()
-	if !strings.Contains(message, "authentication") {
-		t.Fatalf("error = %q, want it to name the missing authentication configuration", message)
-	}
-	if !strings.Contains(message, "POST /courses") {
-		t.Fatalf("error = %q, want it to name the protected routes", message)
-	}
-}
-
-func TestNonDevelopmentRejectsUnprotectedCourseRoutes(t *testing.T) {
-	handler := newTestCourseHandler(t, newFakeCoursePorts())
-
-	_, err := http.NewServer(testConfig(config.Test), http.Dependencies{
-		Health:        testHealthCheck(),
-		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
-		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
-		Courses:       handler,
-		Logger:        testLogger(),
-	})
-	if err == nil {
-		t.Fatal("expected startup to fail when course routes would be exposed without authentication")
-	}
-	if !strings.Contains(err.Error(), "authentication") {
-		t.Fatalf("error = %q, want it to name the missing authentication configuration", err.Error())
+	for _, env := range []config.Environment{config.Development, config.Test, config.Production} {
+		t.Run(string(env), func(t *testing.T) {
+			server, err := http.NewServer(testConfig(env), http.Dependencies{
+				Health:        testHealthCheck(),
+				Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+				PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+				Courses:       handler,
+				PublicLessons: newTestPublicLessonHandler(t),
+				Lessons:       newTestLessonHandler(t),
+				Logger:        testLogger(),
+			})
+			if err == nil {
+				t.Fatal("expected startup to fail without an authentication adapter, got nil")
+			}
+			if server != nil {
+				t.Fatal("expected no server when startup fails")
+			}
+			message := err.Error()
+			if !strings.Contains(message, "authentication") {
+				t.Fatalf("error = %q, want it to name the missing authentication configuration", message)
+			}
+			if !strings.Contains(message, "POST /me/courses") {
+				t.Fatalf("error = %q, want it to name the protected routes", message)
+			}
+		})
 	}
 }
 
-func TestDevelopmentRequiresCourseUseCases(t *testing.T) {
-	_, err := http.NewServer(testConfig(config.Development), http.Dependencies{
-		Health:        testHealthCheck(),
-		Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
-		PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
-		Logger:        testLogger(),
-	})
-	if err == nil {
-		t.Fatal("expected startup to fail when the development course use cases are missing")
-	}
-	if !strings.Contains(err.Error(), "course") {
-		t.Fatalf("error = %q, want it to name the missing course use cases", err.Error())
+func TestStartupFailsWithoutCourseUseCases(t *testing.T) {
+	for _, env := range []config.Environment{config.Development, config.Test, config.Production} {
+		t.Run(string(env), func(t *testing.T) {
+			_, err := http.NewServer(testConfig(env), http.Dependencies{
+				Health:        testHealthCheck(),
+				Readiness:     healthusecase.NewServiceReadiness(&fakePinger{}),
+				PublicCourses: newTestPublicHandler(t, newFakePublicCoursePorts()),
+				Authenticator: newFakeAuthenticator(),
+				Logger:        testLogger(),
+			})
+			if err == nil {
+				t.Fatal("expected startup to fail when the course use cases are missing")
+			}
+			if !strings.Contains(err.Error(), "course") {
+				t.Fatalf("error = %q, want it to name the missing course use cases", err.Error())
+			}
+		})
 	}
 }
 
-func TestIncompleteDevelopmentRouteSetFails(t *testing.T) {
-	_, err := http.NewServer(testConfig(config.Test), http.Dependencies{
-		Health:                 testHealthCheck(),
-		Readiness:              healthusecase.NewServiceReadiness(&fakePinger{}),
-		PublicCourses:          newTestPublicHandler(t, newFakePublicCoursePorts()),
-		Logger:                 testLogger(),
-		AllowDevelopmentRoutes: true,
-	})
-	if err == nil {
-		t.Fatal("expected startup to fail when the development route set is incomplete")
+// TestProductionStartsWithAuthenticatedAuthorRoutes proves that production
+// now starts with the real route set, and that the old unauthenticated
+// /courses paths are gone.
+func TestProductionStartsWithAuthenticatedAuthorRoutes(t *testing.T) {
+	f := newFakeCoursePorts()
+	server := newCourseTestServer(t, f, config.Production)
+
+	res := send(t, server, nethttp.MethodGet, "/me/courses", "", nil)
+	if res.status != nethttp.StatusOK {
+		t.Fatalf("authenticated author list status = %d, want 200 (body %s)", res.status, res.body)
 	}
-	if !strings.Contains(err.Error(), "course") {
-		t.Fatalf("error = %q, want it to name the missing course use cases", err.Error())
+
+	res = sendAs(t, server, "", nethttp.MethodGet, "/me/courses", "", nil)
+	if res.status != nethttp.StatusUnauthorized {
+		t.Fatalf("unauthenticated author list status = %d, want 401 (body %s)", res.status, res.body)
+	}
+
+	res = send(t, server, nethttp.MethodGet, "/courses", "", nil)
+	if res.status != nethttp.StatusNotFound {
+		t.Fatalf("old open /courses route status = %d, want 404 (body %s)", res.status, res.body)
+	}
+}
+
+func TestAuthorRoutesRequireAuthentication(t *testing.T) {
+	cases := []struct {
+		name       string
+		path       string
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "missing header", path: "/me/courses", wantStatus: nethttp.StatusUnauthorized, wantCode: "authentication_required"},
+		{name: "wrong scheme", path: "/me/courses", wantStatus: nethttp.StatusUnauthorized, wantCode: "authentication_required"},
+		{name: "empty token", path: "/me/courses", wantStatus: nethttp.StatusUnauthorized, wantCode: "authentication_required"},
+		{name: "unknown token", path: "/me/courses", wantStatus: nethttp.StatusUnauthorized, wantCode: "invalid_token"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeCoursePorts()
+			server := newCourseTestServer(t, f, config.Production)
+
+			var res responseResult
+			switch tc.name {
+			case "missing header":
+				res = sendAs(t, server, "", nethttp.MethodGet, tc.path, "", nil)
+			case "wrong scheme":
+				res = sendAs(t, server, "", nethttp.MethodGet, tc.path, "", map[string]string{"Authorization": "Basic abc"})
+			case "empty token":
+				res = sendAs(t, server, "", nethttp.MethodGet, tc.path, "", map[string]string{"Authorization": "Bearer "})
+			case "unknown token":
+				res = sendAs(t, server, "wrong-token", nethttp.MethodGet, tc.path, "", nil)
+			}
+
+			if res.status != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body %s)", res.status, tc.wantStatus, res.body)
+			}
+			if got := errorBody(t, res.body).Error.Code; got != tc.wantCode {
+				t.Fatalf("error code = %q, want %q", got, tc.wantCode)
+			}
+			if f.lastOp != "" {
+				t.Fatalf("use case %q was called without a verified identity, want no call", f.lastOp)
+			}
+		})
+	}
+}
+
+func TestAuthorRoutesPassStudentRoleToUseCase(t *testing.T) {
+	f := newFakeCoursePorts()
+	f.list = func(context.Context, inbound.ListCoursesInput) (inbound.CourseList, error) {
+		return inbound.CourseList{}, customerrors.Forbidden("author_role_required", "the author role is required")
+	}
+	server := newCourseTestServer(t, f, config.Production)
+
+	res := sendAs(t, server, testStudentToken, nethttp.MethodGet, "/me/courses", "", nil)
+	if res.status != nethttp.StatusForbidden {
+		t.Fatalf("status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if got := errorBody(t, res.body).Error.Code; got != "author_role_required" {
+		t.Fatalf("error code = %q, want author_role_required", got)
+	}
+	in, ok := f.lastInput.(inbound.ListCoursesInput)
+	if !ok {
+		t.Fatalf("input type = %T, want ListCoursesInput", f.lastInput)
+	}
+	if !reflect.DeepEqual(in.Actor, testStudentIdentity) {
+		t.Fatalf("actor = %+v, want the verified student identity", in.Actor)
 	}
 }
 

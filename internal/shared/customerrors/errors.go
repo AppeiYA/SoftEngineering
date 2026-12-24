@@ -17,6 +17,11 @@ type Kind string
 const (
 	// KindInvalid means the caller sent bad input.
 	KindInvalid Kind = "invalid_argument"
+	// KindUnauthorized means the caller is not authenticated.
+	KindUnauthorized Kind = "unauthorized"
+	// KindForbidden means the caller is authenticated but lacks the role or
+	// right for this operation.
+	KindForbidden Kind = "forbidden"
 	// KindNotFound means the requested item does not exist.
 	KindNotFound Kind = "not_found"
 	// KindConflict means the request clashes with the current state.
@@ -48,6 +53,12 @@ func Wrap(err error, kind Kind, code, message string) *Error {
 
 // Invalid builds a KindInvalid error.
 func Invalid(code, message string) *Error { return New(KindInvalid, code, message) }
+
+// Unauthorized builds a KindUnauthorized error.
+func Unauthorized(code, message string) *Error { return New(KindUnauthorized, code, message) }
+
+// Forbidden builds a KindForbidden error.
+func Forbidden(code, message string) *Error { return New(KindForbidden, code, message) }
 
 // NotFound builds a KindNotFound error.
 func NotFound(code, message string) *Error { return New(KindNotFound, code, message) }

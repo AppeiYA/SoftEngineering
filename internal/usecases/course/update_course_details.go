@@ -27,6 +27,9 @@ func NewUpdateCourseDetails(repo outbound.CourseRepository, clock func() time.Ti
 // UpdateDetails changes only the fields that the caller sends. An empty
 // request is rejected, so a call always changes something.
 func (u *UpdateCourseDetails) UpdateDetails(ctx context.Context, in inbound.UpdateCourseDetailsInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	if in.Title == nil && in.Summary == nil {
 		return inbound.CourseDetailView{}, customerrors.Invalid("course_update_empty", "send a title, a summary, or both")
 	}
@@ -50,7 +53,7 @@ func (u *UpdateCourseDetails) UpdateDetails(ctx context.Context, in inbound.Upda
 		summary = parsed
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

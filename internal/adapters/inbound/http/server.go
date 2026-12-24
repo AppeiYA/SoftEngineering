@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -24,13 +25,11 @@ type Dependencies struct {
 	Health        inbound.HealthCheck
 	Readiness     inbound.ReadinessChecker
 	PublicCourses *PublicCourseHandler
+	PublicLessons *PublicLessonHandler
+	Authenticator inbound.Authenticator
 	Courses       *CourseHandler
+	Lessons       *LessonHandler
 	Logger        outbound.Logger
-
-	// AllowDevelopmentRoutes registers the unauthenticated Course routes in a
-	// non-development environment. Tests set it to exercise the development
-	// route set. cmd/api never sets it.
-	AllowDevelopmentRoutes bool
 }
 
 // Server is the HTTP server of the application.
@@ -55,6 +54,18 @@ func NewServer(cfg config.Config, deps Dependencies) (*Server, error) {
 	}
 	if deps.PublicCourses == nil {
 		return nil, fmt.Errorf("http: public course handler is required")
+	}
+	if deps.Authenticator == nil {
+		return nil, fmt.Errorf("http: an authentication adapter is required to protect the author routes: %s", strings.Join(authorCourseRoutes, ", "))
+	}
+	if deps.Courses == nil {
+		return nil, fmt.Errorf("http: course use cases are required for the author routes: %s", strings.Join(authorCourseRoutes, ", "))
+	}
+	if deps.PublicLessons == nil {
+		return nil, fmt.Errorf("http: public lesson handler is required")
+	}
+	if deps.Lessons == nil {
+		return nil, fmt.Errorf("http: lesson use cases are required for the author routes: %s", strings.Join(authorLessonRoutes, ", "))
 	}
 
 	server := &Server{env: cfg.Env, logger: deps.Logger}

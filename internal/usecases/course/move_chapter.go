@@ -25,6 +25,9 @@ func NewMoveChapter(repo outbound.CourseRepository, clock func() time.Time) *Mov
 // MoveChapter checks the new position and moves the chapter through the
 // course, so the other positions stay contiguous.
 func (u *MoveChapter) MoveChapter(ctx context.Context, in inbound.MoveChapterInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	chapterID, err := chapter.NewID(in.ChapterID)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
@@ -34,7 +37,7 @@ func (u *MoveChapter) MoveChapter(ctx context.Context, in inbound.MoveChapterInp
 		return inbound.CourseDetailView{}, err
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

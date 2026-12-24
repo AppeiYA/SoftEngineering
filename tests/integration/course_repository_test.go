@@ -37,8 +37,16 @@ func mustCourseID(t *testing.T, raw string) domaincourse.ID {
 	return id
 }
 
-// newCourse builds a draft course with the given number of draft chapters.
+// newCourse builds a draft course owned by the default test owner with the
+// given number of draft chapters.
 func newCourse(t *testing.T, rawID string, chapters int, createdAt time.Time) *domaincourse.Course {
+	t.Helper()
+	return newCourseOwnedBy(t, rawID, testOwnerID, chapters, createdAt)
+}
+
+// newCourseOwnedBy builds a draft course for one owner with the given number
+// of draft chapters.
+func newCourseOwnedBy(t *testing.T, rawID, ownerID string, chapters int, createdAt time.Time) *domaincourse.Course {
 	t.Helper()
 
 	title, err := domaincourse.NewTitle("Course " + rawID)
@@ -50,7 +58,7 @@ func newCourse(t *testing.T, rawID string, chapters int, createdAt time.Time) *d
 		t.Fatalf("build summary: %v", err)
 	}
 
-	c, err := domaincourse.New(mustCourseID(t, rawID), title, summary, createdAt)
+	c, err := domaincourse.New(mustCourseID(t, rawID), ownerID, title, summary, createdAt)
 	if err != nil {
 		t.Fatalf("new course: %v", err)
 	}
@@ -125,6 +133,9 @@ func TestCourseRepositoryCreateAndFind(t *testing.T) {
 	}
 
 	got := stored.Course
+	if got.OwnerID() != testOwnerID || !got.IsOwnedBy(testOwnerID) {
+		t.Fatalf("owner = %q, want %q", got.OwnerID(), testOwnerID)
+	}
 	if got.Title().String() != want.Title().String() {
 		t.Fatalf("title = %q, want %q", got.Title().String(), want.Title().String())
 	}
@@ -309,7 +320,9 @@ func TestCourseRepositoryUpdateKeepsChaptersThatHaveLessons(t *testing.T) {
 		t.Fatalf("version = %d, want 2", reloaded.Version)
 	}
 
-	order := []string{"course-lesson-ch-2", "course-lesson-ch-1", "course-lesson-ch-4"}
+	// Moving ch-3 to the front gives ch-3, ch-1, ch-2. Adding ch-4 appends it.
+	// Removing ch-3 then leaves ch-1, ch-2, ch-4, renumbered from 1.
+	order := []string{"course-lesson-ch-1", "course-lesson-ch-2", "course-lesson-ch-4"}
 	chapters := reloaded.Course.Chapters()
 	if len(chapters) != len(order) {
 		t.Fatalf("chapters = %d, want %d", len(chapters), len(order))
@@ -322,11 +335,11 @@ func TestCourseRepositoryUpdateKeepsChaptersThatHaveLessons(t *testing.T) {
 			t.Fatalf("chapter %d position = %d, want %d", i, chapters[i].Position().Int(), i+1)
 		}
 	}
-	if chapters[1].Title().String() != "Renamed chapter" {
-		t.Fatalf("renamed chapter title = %q, want Renamed chapter", chapters[1].Title().String())
+	if chapters[0].Title().String() != "Renamed chapter" {
+		t.Fatalf("renamed chapter title = %q, want Renamed chapter", chapters[0].Title().String())
 	}
-	if !chapters[1].CreatedAt().Equal(testBase.Add(2 * time.Minute)) {
-		t.Fatalf("renamed chapter created at = %s, want its original create time", chapters[1].CreatedAt())
+	if !chapters[0].CreatedAt().Equal(testBase.Add(time.Minute)) {
+		t.Fatalf("renamed chapter created at = %s, want its original create time", chapters[0].CreatedAt())
 	}
 
 	var lessonRows int
@@ -518,7 +531,7 @@ func TestCourseRepositoryListReturnsPagesAndChapters(t *testing.T) {
 	create("course-mid", 2, testBase.Add(time.Hour))
 	create("course-new", 3, testBase.Add(2*time.Hour))
 
-	first, total, err := repo.List(ctx, outbound.CourseFilter{Limit: 2, Offset: 0})
+	first, total, err := repo.List(ctx, outbound.CourseFilter{OwnerID: testOwnerID, Limit: 2, Offset: 0})
 	if err != nil {
 		t.Fatalf("list page 1: %v", err)
 	}
@@ -541,7 +554,7 @@ func TestCourseRepositoryListReturnsPagesAndChapters(t *testing.T) {
 		t.Fatalf("first chapter of course-new = %q, want course-new-ch-1", first[0].Course.Chapters()[0].ID().String())
 	}
 
-	second, total, err := repo.List(ctx, outbound.CourseFilter{Limit: 2, Offset: 2})
+	second, total, err := repo.List(ctx, outbound.CourseFilter{OwnerID: testOwnerID, Limit: 2, Offset: 2})
 	if err != nil {
 		t.Fatalf("list page 2: %v", err)
 	}
@@ -552,7 +565,7 @@ func TestCourseRepositoryListReturnsPagesAndChapters(t *testing.T) {
 		t.Fatalf("page 2 items = %d, first = %q; want 1 item course-old", len(second), second[0].Course.ID().String())
 	}
 
-	empty, total, err := repo.List(ctx, outbound.CourseFilter{Limit: 2, Offset: 10})
+	empty, total, err := repo.List(ctx, outbound.CourseFilter{OwnerID: testOwnerID, Limit: 2, Offset: 10})
 	if err != nil {
 		t.Fatalf("list beyond the end: %v", err)
 	}
@@ -663,5 +676,60 @@ func TestSchemaRejectsLongChapterID(t *testing.T) {
 	}
 	if got := pgCode(t, err); got != "23514" {
 		t.Fatalf("sql state = %q, want 23514", got)
+	}
+}
+
+func TestCourseRepositoryListScopesByOwner(t *testing.T) {
+	repo, pool := testDB(t)
+	ctx := context.Background()
+
+	if err := seedTestUser(ctx, pool, "other-author", "student", "author"); err != nil {
+		t.Fatalf("seed other author: %v", err)
+	}
+	if err := repo.Create(ctx, newCourseOwnedBy(t, "course-mine", testOwnerID, 1, testBase)); err != nil {
+		t.Fatalf("create own course: %v", err)
+	}
+	if err := repo.Create(ctx, newCourseOwnedBy(t, "course-theirs", "other-author", 1, testBase.Add(time.Hour))); err != nil {
+		t.Fatalf("create other course: %v", err)
+	}
+
+	mine, total, err := repo.List(ctx, outbound.CourseFilter{OwnerID: testOwnerID, Limit: 10})
+	if err != nil {
+		t.Fatalf("list own courses: %v", err)
+	}
+	if total != 1 || len(mine) != 1 || mine[0].Course.ID().String() != "course-mine" {
+		t.Fatalf("own list = total %d, %d items; want only course-mine", total, len(mine))
+	}
+
+	theirs, total, err := repo.List(ctx, outbound.CourseFilter{OwnerID: "other-author", Limit: 10})
+	if err != nil {
+		t.Fatalf("list other courses: %v", err)
+	}
+	if total != 1 || len(theirs) != 1 || theirs[0].Course.ID().String() != "course-theirs" {
+		t.Fatalf("other list = total %d, %d items; want only course-theirs", total, len(theirs))
+	}
+
+	if _, _, err := repo.List(ctx, outbound.CourseFilter{Limit: 10}); err == nil {
+		t.Fatal("list without an owner scope must fail")
+	}
+
+	stored, err := repo.FindByID(ctx, mustCourseID(t, "course-theirs"))
+	if err != nil {
+		t.Fatalf("find other course: %v", err)
+	}
+	if stored.Course.OwnerID() != "other-author" {
+		t.Fatalf("owner = %q, want other-author", stored.Course.OwnerID())
+	}
+}
+
+func TestCourseRepositoryRejectsUnknownOwner(t *testing.T) {
+	repo, _ := testDB(t)
+
+	err := repo.Create(context.Background(), newCourseOwnedBy(t, "course-ghost", "ghost-user", 1, testBase))
+	if err == nil {
+		t.Fatal("expected the owner foreign key to reject an unknown user")
+	}
+	if got := pgCode(t, err); got != "23503" {
+		t.Fatalf("sql state = %q, want 23503", got)
 	}
 }

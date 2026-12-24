@@ -25,12 +25,15 @@ func NewRemoveChapter(repo outbound.CourseRepository, clock func() time.Time) *R
 // RemoveChapter removes the chapter through the course, so the order closes
 // the gap.
 func (u *RemoveChapter) RemoveChapter(ctx context.Context, in inbound.RemoveChapterInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	chapterID, err := chapter.NewID(in.ChapterID)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

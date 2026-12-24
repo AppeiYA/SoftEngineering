@@ -7,21 +7,30 @@ import "time"
 // entity, no JSON tag and no database tag. Inbound adapters map their own
 // transport format to and from these models.
 
-// CreateCourseInput starts a new draft course.
+// Actor is the verified caller of a course use case. It is embedded in every
+// course input, so the use case can check the author role and the ownership
+// of the course. Handlers fill it from the verified identity.
+
+type actorInput = Identity
+
+// CreateCourseInput starts a new draft course owned by the caller.
 type CreateCourseInput struct {
+	Actor   actorInput
 	Title   string
 	Summary string
 }
 
-// ListCoursesInput asks for one page of courses. A page number below 1 and a
-// page size of 0 use the application defaults.
+// ListCoursesInput asks for one page of the caller's own courses. A page
+// number below 1 and a page size of 0 use the application defaults.
 type ListCoursesInput struct {
+	Actor    actorInput
 	Page     int
 	PageSize int
 }
 
-// GetCourseInput asks for one course.
+// GetCourseInput asks for one course owned by the caller.
 type GetCourseInput struct {
+	Actor    actorInput
 	CourseID string
 }
 
@@ -30,6 +39,7 @@ type GetCourseInput struct {
 // ExpectedVersion is the aggregate version the caller last read; a missing
 // or stale value is refused.
 type UpdateCourseDetailsInput struct {
+	Actor           actorInput
 	CourseID        string
 	Title           *string
 	Summary         *string
@@ -38,6 +48,7 @@ type UpdateCourseDetailsInput struct {
 
 // AddChapterInput appends a draft chapter to a draft course.
 type AddChapterInput struct {
+	Actor           actorInput
 	CourseID        string
 	Title           string
 	ExpectedVersion int64
@@ -45,6 +56,7 @@ type AddChapterInput struct {
 
 // RenameChapterInput changes one chapter title.
 type RenameChapterInput struct {
+	Actor           actorInput
 	CourseID        string
 	ChapterID       string
 	Title           string
@@ -53,6 +65,7 @@ type RenameChapterInput struct {
 
 // MoveChapterInput moves one chapter to a new position in its course.
 type MoveChapterInput struct {
+	Actor           actorInput
 	CourseID        string
 	ChapterID       string
 	Position        int
@@ -61,6 +74,7 @@ type MoveChapterInput struct {
 
 // RemoveChapterInput deletes one chapter from a draft course.
 type RemoveChapterInput struct {
+	Actor           actorInput
 	CourseID        string
 	ChapterID       string
 	ExpectedVersion int64
@@ -68,6 +82,7 @@ type RemoveChapterInput struct {
 
 // PublishChapterInput publishes one chapter.
 type PublishChapterInput struct {
+	Actor           actorInput
 	CourseID        string
 	ChapterID       string
 	ExpectedVersion int64
@@ -75,6 +90,7 @@ type PublishChapterInput struct {
 
 // UnpublishChapterInput returns one chapter to draft.
 type UnpublishChapterInput struct {
+	Actor           actorInput
 	CourseID        string
 	ChapterID       string
 	ExpectedVersion int64
@@ -82,12 +98,14 @@ type UnpublishChapterInput struct {
 
 // PublishCourseInput publishes one course.
 type PublishCourseInput struct {
+	Actor           actorInput
 	CourseID        string
 	ExpectedVersion int64
 }
 
 // UnpublishCourseInput returns one course to draft.
 type UnpublishCourseInput struct {
+	Actor           actorInput
 	CourseID        string
 	ExpectedVersion int64
 }

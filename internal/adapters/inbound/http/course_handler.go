@@ -320,12 +320,17 @@ func (h *CourseHandler) chapterID(c fiber.Ctx) (string, error) {
 
 // Create handles POST /courses.
 func (h *CourseHandler) Create(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	var req createCourseRequest
 	if err := decodeJSON(c, &req); err != nil {
 		return err
 	}
 
 	view, err := h.create.Create(c.Context(), inbound.CreateCourseInput{
+		Actor:   actor,
 		Title:   req.Title,
 		Summary: req.Summary,
 	})
@@ -339,6 +344,10 @@ func (h *CourseHandler) Create(c fiber.Ctx) error {
 
 // List handles GET /courses.
 func (h *CourseHandler) List(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	page, err := queryInt(c, "page")
 	if err != nil {
 		return err
@@ -349,6 +358,7 @@ func (h *CourseHandler) List(c fiber.Ctx) error {
 	}
 
 	list, err := h.list.List(c.Context(), inbound.ListCoursesInput{
+		Actor:    actor,
 		Page:     page,
 		PageSize: pageSize,
 	})
@@ -373,12 +383,16 @@ func queryInt(c fiber.Ctx, name string) (int, error) {
 
 // Get handles GET /courses/:courseID.
 func (h *CourseHandler) Get(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
 	}
 
-	view, err := h.get.Get(c.Context(), inbound.GetCourseInput{CourseID: courseID})
+	view, err := h.get.Get(c.Context(), inbound.GetCourseInput{Actor: actor, CourseID: courseID})
 	if err != nil {
 		return err
 	}
@@ -389,6 +403,10 @@ func (h *CourseHandler) Get(c fiber.Ctx) error {
 
 // UpdateDetails handles PATCH /courses/:courseID.
 func (h *CourseHandler) UpdateDetails(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -404,6 +422,7 @@ func (h *CourseHandler) UpdateDetails(c fiber.Ctx) error {
 	}
 
 	view, err := h.updateDetails.UpdateDetails(c.Context(), inbound.UpdateCourseDetailsInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		Title:           req.Title,
 		Summary:         req.Summary,
@@ -419,6 +438,10 @@ func (h *CourseHandler) UpdateDetails(c fiber.Ctx) error {
 
 // AddChapter handles POST /courses/:courseID/chapters.
 func (h *CourseHandler) AddChapter(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -434,6 +457,7 @@ func (h *CourseHandler) AddChapter(c fiber.Ctx) error {
 	}
 
 	view, err := h.addChapter.AddChapter(c.Context(), inbound.AddChapterInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		Title:           req.Title,
 		ExpectedVersion: expected,
@@ -448,6 +472,10 @@ func (h *CourseHandler) AddChapter(c fiber.Ctx) error {
 
 // RenameChapter handles PATCH /courses/:courseID/chapters/:chapterID.
 func (h *CourseHandler) RenameChapter(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -467,6 +495,7 @@ func (h *CourseHandler) RenameChapter(c fiber.Ctx) error {
 	}
 
 	view, err := h.renameChapter.RenameChapter(c.Context(), inbound.RenameChapterInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ChapterID:       chapterID,
 		Title:           req.Title,
@@ -482,6 +511,10 @@ func (h *CourseHandler) RenameChapter(c fiber.Ctx) error {
 
 // MoveChapter handles POST /courses/:courseID/chapters/:chapterID/move.
 func (h *CourseHandler) MoveChapter(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -501,6 +534,7 @@ func (h *CourseHandler) MoveChapter(c fiber.Ctx) error {
 	}
 
 	view, err := h.moveChapter.MoveChapter(c.Context(), inbound.MoveChapterInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ChapterID:       chapterID,
 		Position:        req.Position,
@@ -516,6 +550,10 @@ func (h *CourseHandler) MoveChapter(c fiber.Ctx) error {
 
 // RemoveChapter handles DELETE /courses/:courseID/chapters/:chapterID.
 func (h *CourseHandler) RemoveChapter(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -530,6 +568,7 @@ func (h *CourseHandler) RemoveChapter(c fiber.Ctx) error {
 	}
 
 	view, err := h.removeChapter.RemoveChapter(c.Context(), inbound.RemoveChapterInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ChapterID:       chapterID,
 		ExpectedVersion: expected,
@@ -544,6 +583,10 @@ func (h *CourseHandler) RemoveChapter(c fiber.Ctx) error {
 
 // PublishChapter handles POST /courses/:courseID/chapters/:chapterID/publish.
 func (h *CourseHandler) PublishChapter(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -558,6 +601,7 @@ func (h *CourseHandler) PublishChapter(c fiber.Ctx) error {
 	}
 
 	view, err := h.publishChapter.PublishChapter(c.Context(), inbound.PublishChapterInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ChapterID:       chapterID,
 		ExpectedVersion: expected,
@@ -572,6 +616,10 @@ func (h *CourseHandler) PublishChapter(c fiber.Ctx) error {
 
 // UnpublishChapter handles POST /courses/:courseID/chapters/:chapterID/unpublish.
 func (h *CourseHandler) UnpublishChapter(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -586,6 +634,7 @@ func (h *CourseHandler) UnpublishChapter(c fiber.Ctx) error {
 	}
 
 	view, err := h.unpublishChapter.UnpublishChapter(c.Context(), inbound.UnpublishChapterInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ChapterID:       chapterID,
 		ExpectedVersion: expected,
@@ -600,6 +649,10 @@ func (h *CourseHandler) UnpublishChapter(c fiber.Ctx) error {
 
 // PublishCourse handles POST /courses/:courseID/publish.
 func (h *CourseHandler) PublishCourse(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -610,6 +663,7 @@ func (h *CourseHandler) PublishCourse(c fiber.Ctx) error {
 	}
 
 	view, err := h.publishCourse.Publish(c.Context(), inbound.PublishCourseInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ExpectedVersion: expected,
 	})
@@ -623,6 +677,10 @@ func (h *CourseHandler) PublishCourse(c fiber.Ctx) error {
 
 // UnpublishCourse handles POST /courses/:courseID/unpublish.
 func (h *CourseHandler) UnpublishCourse(c fiber.Ctx) error {
+	actor, err := callerIdentity(c)
+	if err != nil {
+		return err
+	}
 	courseID, err := h.courseID(c)
 	if err != nil {
 		return err
@@ -633,6 +691,7 @@ func (h *CourseHandler) UnpublishCourse(c fiber.Ctx) error {
 	}
 
 	view, err := h.unpublishCourse.Unpublish(c.Context(), inbound.UnpublishCourseInput{
+		Actor:           actor,
 		CourseID:        courseID,
 		ExpectedVersion: expected,
 	})

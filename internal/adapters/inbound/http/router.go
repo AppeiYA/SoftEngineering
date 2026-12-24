@@ -1,110 +1,127 @@
 package http
 
-import (
-	"context"
-	"fmt"
-	"strings"
+import "github.com/gofiber/fiber/v3"
 
-	"github.com/gofiber/fiber/v3"
-
-	"github.com/seplatform/backend/internal/config"
-)
-
-// developmentCourseRoutes lists the unauthenticated Course routes that Phase
-// 1 registers only in development. Phase 3 replaces them with authenticated
-// routes. Production startup fails while they have no authentication.
-var developmentCourseRoutes = []string{
-	"POST /courses",
-	"GET /courses",
-	"GET /courses/:courseID",
-	"PATCH /courses/:courseID",
-	"POST /courses/:courseID/chapters",
-	"PATCH /courses/:courseID/chapters/:chapterID",
-	"POST /courses/:courseID/chapters/:chapterID/move",
-	"DELETE /courses/:courseID/chapters/:chapterID",
-	"POST /courses/:courseID/chapters/:chapterID/publish",
-	"POST /courses/:courseID/chapters/:chapterID/unpublish",
-	"POST /courses/:courseID/publish",
-	"POST /courses/:courseID/unpublish",
+// authorCourseRoutes lists the authenticated author routes. They live under
+// /me/courses and are owner-checked in the use cases. The list is kept for
+// tests that prove the route set is complete and for startup error messages.
+var authorCourseRoutes = []string{
+	"POST /me/courses",
+	"GET /me/courses",
+	"GET /me/courses/:courseID",
+	"PATCH /me/courses/:courseID",
+	"POST /me/courses/:courseID/chapters",
+	"PATCH /me/courses/:courseID/chapters/:chapterID",
+	"POST /me/courses/:courseID/chapters/:chapterID/move",
+	"DELETE /me/courses/:courseID/chapters/:chapterID",
+	"POST /me/courses/:courseID/chapters/:chapterID/publish",
+	"POST /me/courses/:courseID/chapters/:chapterID/unpublish",
+	"POST /me/courses/:courseID/publish",
+	"POST /me/courses/:courseID/unpublish",
 }
 
-// registerRoutes connects URL paths to handlers. Health, readiness and the
-// public catalog routes are always registered, because they need no
-// authentication. The unauthenticated Course route group is registered only
-// for explicit development (or in tests through the explicit option).
+// AuthorCourseRoutes returns a copy of the authenticated author route list.
+// cmd/api uses it in the startup error when authentication is not configured.
+func AuthorCourseRoutes() []string {
+	out := make([]string, len(authorCourseRoutes))
+	copy(out, authorCourseRoutes)
+	return out
+}
+
+// authorLessonRoutes lists the authenticated author lesson routes. They live
+// under /me and are owner-checked in the use cases.
+var authorLessonRoutes = []string{
+	"POST /me/courses/:courseID/chapters/:chapterID/lessons",
+	"GET /me/courses/:courseID/chapters/:chapterID/lessons",
+	"GET /me/lessons/:lessonID",
+	"PATCH /me/lessons/:lessonID/versions/:versionNumber/content",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/objectives",
+	"PATCH /me/lessons/:lessonID/versions/:versionNumber/objectives/:objectiveID",
+	"DELETE /me/lessons/:lessonID/versions/:versionNumber/objectives/:objectiveID",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/sections",
+	"PATCH /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/move",
+	"DELETE /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks",
+	"PATCH /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks/:blockID",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks/:blockID/move",
+	"DELETE /me/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks/:blockID",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/submit",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/approve",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/reject",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/return-to-draft",
+	"POST /me/lessons/:lessonID/versions/:versionNumber/publish",
+	"POST /me/lessons/:lessonID/drafts",
+}
+
+// AuthorLessonRoutes returns a copy of the authenticated author lesson route
+// list.
+func AuthorLessonRoutes() []string {
+	out := make([]string, len(authorLessonRoutes))
+	copy(out, authorLessonRoutes)
+	return out
+}
+
+// registerRoutes connects URL paths to handlers.
+//
+// Health, readiness and the public catalog routes need no authentication and
+// are always registered. The author routes under /me always require
+// authentication and are registered in every environment.
 func (s *Server) registerRoutes(deps Dependencies) error {
 	s.app.Get("/health", NewHealthHandler(deps.Health).Check)
 	s.app.Get("/ready", NewReadyHandler(deps.Readiness).Ready)
 
-	// Public catalog routes: published courses only, no authentication.
+	// Public catalog routes: published courses and published lessons only,
+	// no authentication.
 	public := deps.PublicCourses
 	s.app.Get("/public/courses", public.List)
 	s.app.Get("/public/courses/:courseID", public.Get)
+	publicLessons := deps.PublicLessons
+	s.app.Get("/public/courses/:courseID/chapters/:chapterID/lessons", publicLessons.ListPublishedByChapter)
+	s.app.Get("/public/lessons/:lessonID", publicLessons.GetPublished)
 
-	registerCourses, err := s.allowCourseRoutes(deps)
-	if err != nil {
-		return err
-	}
-	if registerCourses {
-		// Development-only route group: unauthenticated until Phase 3.
-		h := deps.Courses
-		s.app.Post("/courses", h.Create)
-		s.app.Get("/courses", h.List)
-		s.app.Get("/courses/:courseID", h.Get)
-		s.app.Patch("/courses/:courseID", h.UpdateDetails)
-		s.app.Post("/courses/:courseID/chapters", h.AddChapter)
-		s.app.Patch("/courses/:courseID/chapters/:chapterID", h.RenameChapter)
-		s.app.Post("/courses/:courseID/chapters/:chapterID/move", h.MoveChapter)
-		s.app.Delete("/courses/:courseID/chapters/:chapterID", h.RemoveChapter)
-		s.app.Post("/courses/:courseID/chapters/:chapterID/publish", h.PublishChapter)
-		s.app.Post("/courses/:courseID/chapters/:chapterID/unpublish", h.UnpublishChapter)
-		s.app.Post("/courses/:courseID/publish", h.PublishCourse)
-		s.app.Post("/courses/:courseID/unpublish", h.UnpublishCourse)
-	}
+	// Authenticated author routes: every route requires a Bearer token and
+	// owner-checked use cases.
+	author := s.app.Group("/me", authenticate(deps.Authenticator))
+	h := deps.Courses
+	l := deps.Lessons
+	author.Post("/courses", h.Create)
+	author.Get("/courses", h.List)
+	author.Get("/courses/:courseID", h.Get)
+	author.Patch("/courses/:courseID", h.UpdateDetails)
+	author.Post("/courses/:courseID/chapters", h.AddChapter)
+	author.Patch("/courses/:courseID/chapters/:chapterID", h.RenameChapter)
+	author.Post("/courses/:courseID/chapters/:chapterID/move", h.MoveChapter)
+	author.Delete("/courses/:courseID/chapters/:chapterID", h.RemoveChapter)
+	author.Post("/courses/:courseID/chapters/:chapterID/publish", h.PublishChapter)
+	author.Post("/courses/:courseID/chapters/:chapterID/unpublish", h.UnpublishChapter)
+	author.Post("/courses/:courseID/publish", h.PublishCourse)
+	author.Post("/courses/:courseID/unpublish", h.UnpublishCourse)
+
+	author.Post("/courses/:courseID/chapters/:chapterID/lessons", l.Create)
+	author.Get("/courses/:courseID/chapters/:chapterID/lessons", l.ListByChapter)
+	author.Get("/lessons/:lessonID", l.Get)
+	author.Patch("/lessons/:lessonID/versions/:versionNumber/content", l.UpdateDraftContent)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/objectives", l.AddObjective)
+	author.Patch("/lessons/:lessonID/versions/:versionNumber/objectives/:objectiveID", l.UpdateObjective)
+	author.Delete("/lessons/:lessonID/versions/:versionNumber/objectives/:objectiveID", l.RemoveObjective)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/sections", l.AddSection)
+	author.Patch("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID", l.RenameSection)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/move", l.MoveSection)
+	author.Delete("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID", l.RemoveSection)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks", l.AddBlock)
+	author.Patch("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks/:blockID", l.UpdateBlock)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks/:blockID/move", l.MoveBlock)
+	author.Delete("/lessons/:lessonID/versions/:versionNumber/sections/:sectionID/blocks/:blockID", l.RemoveBlock)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/submit", l.SubmitForReview)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/approve", l.Approve)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/reject", l.Reject)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/return-to-draft", l.ReturnToDraft)
+	author.Post("/lessons/:lessonID/versions/:versionNumber/publish", l.Publish)
+	author.Post("/lessons/:lessonID/drafts", l.CreateDraft)
 
 	s.app.Use(func(c fiber.Ctx) error {
 		return fiber.ErrNotFound
 	})
 	return nil
-}
-
-// allowCourseRoutes decides whether the development-only Course routes may
-// be registered.
-// Missing dependencies and missing authentication fail startup; they never
-// produce a smaller route set without an error.
-func (s *Server) allowCourseRoutes(deps Dependencies) (bool, error) {
-	routes := strings.Join(developmentCourseRoutes, ", ")
-
-	switch s.env {
-	case config.Development:
-		if deps.Courses == nil {
-			return false, fmt.Errorf("http: course routes are required in development but the course use cases are missing")
-		}
-		s.logger.Warn(context.Background(),
-			"unauthenticated course routes are registered for development only",
-			"routes", routes,
-		)
-		return true, nil
-
-	case config.Production:
-		return false, fmt.Errorf(
-			"http: authentication is not configured; refusing to expose unauthenticated course routes in production: %s",
-			routes,
-		)
-
-	default:
-		if deps.AllowDevelopmentRoutes {
-			if deps.Courses == nil {
-				return false, fmt.Errorf("http: development route set is incomplete: the course use cases are missing")
-			}
-			return true, nil
-		}
-		if deps.Courses != nil {
-			return false, fmt.Errorf(
-				"http: authentication is not configured; refusing to expose unauthenticated course routes: %s",
-				routes,
-			)
-		}
-		return false, nil
-	}
 }

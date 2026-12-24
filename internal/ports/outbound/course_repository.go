@@ -35,10 +35,17 @@ type StoredCourse struct {
 	Version int64
 }
 
-// CourseFilter selects one page of courses.
+// CourseFilter selects one page of courses on the author path.
+//
+// OwnerID is the internal user ID of the author. The author list always sets
+// it from the verified identity, and the adapter refuses an empty owner, so
+// an author read can never return the courses of another author. The public
+// read port uses this type for paging only; it ignores OwnerID and filters on
+// the published status in its own adapter.
 type CourseFilter struct {
-	Limit  int
-	Offset int
+	OwnerID string
+	Limit   int
+	Offset  int
 }
 
 // CourseRepository stores and loads whole Course aggregates.

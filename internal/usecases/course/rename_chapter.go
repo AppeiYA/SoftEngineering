@@ -24,6 +24,9 @@ func NewRenameChapter(repo outbound.CourseRepository, clock func() time.Time) *R
 
 // RenameChapter renames the chapter through the course and stores the course.
 func (u *RenameChapter) RenameChapter(ctx context.Context, in inbound.RenameChapterInput) (inbound.CourseDetailView, error) {
+	if err := authorizeAuthor(in.Actor); err != nil {
+		return inbound.CourseDetailView{}, err
+	}
 	title, err := chapter.NewTitle(in.Title)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
@@ -33,7 +36,7 @@ func (u *RenameChapter) RenameChapter(ctx context.Context, in inbound.RenameChap
 		return inbound.CourseDetailView{}, err
 	}
 
-	stored, err := loadCourse(ctx, u.repo, in.CourseID)
+	stored, err := loadOwnedCourse(ctx, u.repo, in.CourseID, in.Actor)
 	if err != nil {
 		return inbound.CourseDetailView{}, err
 	}

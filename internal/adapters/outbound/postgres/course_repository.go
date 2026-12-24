@@ -41,8 +41,8 @@ func NewCourseRepository(db DB) *CourseRepository {
 }
 
 const insertCourseSQL = `
-INSERT INTO courses (id, title, summary, status, version, created_at, updated_at)
-VALUES ($1, $2, $3, $4, 1, $5, $6)`
+INSERT INTO courses (id, owner_id, title, summary, status, version, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, 1, $6, $7)`
 
 const updateCourseSQL = `
 UPDATE courses
@@ -78,17 +78,20 @@ INSERT INTO course_chapters (course_id, id, title, position, status, created_at,
 VALUES ($1, $2, $3, $4, $5, $6, $7)`
 
 const selectCourseSQL = `
-SELECT id, title, summary, status, version, created_at, updated_at
+SELECT id, COALESCE(owner_id, ''), title, summary, status, version, created_at, updated_at
   FROM courses
  WHERE id = $1`
 
+// The author list is always scoped by owner. The caller passes the owner ID
+// from the verified identity, never from the request body.
 const selectCoursePageSQL = `
-SELECT id, title, summary, status, version, created_at, updated_at
+SELECT id, COALESCE(owner_id, ''), title, summary, status, version, created_at, updated_at
   FROM courses
+ WHERE owner_id = $3
  ORDER BY created_at DESC, id
  LIMIT $1 OFFSET $2`
 
-const countCoursesSQL = `SELECT count(*) FROM courses`
+const countCoursesSQL = `SELECT count(*) FROM courses WHERE owner_id = $1`
 
 const selectChaptersSQL = `
 SELECT id, title, position, status, created_at, updated_at
@@ -103,15 +106,20 @@ SELECT course_id, id, title, position, status, created_at, updated_at
  ORDER BY course_id, position`
 
 // Create inserts the course and every chapter in one transaction. The stored
-// version starts at 1.
+// version starts at 1. The course must have an owner, and that owner must
+// exist in users; the foreign key is the final protection.
 func (r *CourseRepository) Create(ctx context.Context, c *domaincourse.Course) error {
 	if c == nil {
 		return errors.New("postgres: create needs a course")
+	}
+	if c.OwnerID() == "" {
+		return errors.New("postgres: create needs a course owner")
 	}
 
 	return r.writeTx(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, insertCourseSQL,
 			c.ID().String(),
+			c.OwnerID(),
 			c.Title().String(),
 			c.Summary().String(),
 			string(c.Status()),
@@ -320,6 +328,9 @@ func (r *CourseRepository) FindByID(ctx context.Context, id domaincourse.ID) (ou
 // one extra query for the whole page and grouped in Go, so a page costs three
 // queries whatever its size.
 func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilter) ([]outbound.StoredCourse, int, error) {
+	if filter.OwnerID == "" {
+		return nil, 0, errors.New("postgres: author course list needs an owner")
+	}
 	if filter.Limit < 1 {
 		return nil, 0, fmt.Errorf("postgres: list limit must be positive, got %d", filter.Limit)
 	}
@@ -336,7 +347,7 @@ func (r *CourseRepository) List(ctx context.Context, filter outbound.CourseFilte
 			return err
 		}
 
-		if err := tx.QueryRow(ctx, countCoursesSQL).Scan(&total); err != nil {
+		if err := tx.QueryRow(ctx, countCoursesSQL, filter.OwnerID).Scan(&total); err != nil {
 			return fmt.Errorf("postgres: count courses: %w", err)
 		}
 
@@ -435,6 +446,7 @@ func insertChapters(ctx context.Context, tx pgx.Tx, c *domaincourse.Course) erro
 // courseRow is one row of the courses table, before it becomes an aggregate.
 type courseRow struct {
 	id        string
+	ownerID   string
 	title     string
 	summary   string
 	status    string
@@ -449,12 +461,12 @@ type rowScanner interface {
 
 func scanCourse(row rowScanner) (courseRow, error) {
 	var r courseRow
-	err := row.Scan(&r.id, &r.title, &r.summary, &r.status, &r.version, &r.createdAt, &r.updatedAt)
+	err := row.Scan(&r.id, &r.ownerID, &r.title, &r.summary, &r.status, &r.version, &r.createdAt, &r.updatedAt)
 	return r, err
 }
 
 func queryCoursePage(ctx context.Context, tx pgx.Tx, filter outbound.CourseFilter) ([]courseRow, error) {
-	return queryCoursePageWith(ctx, tx, selectCoursePageSQL, filter.Limit, filter.Offset)
+	return queryCoursePageWith(ctx, tx, selectCoursePageSQL, filter.Limit, filter.Offset, filter.OwnerID)
 }
 
 func queryChapters(ctx context.Context, tx pgx.Tx, courseID string) ([]chapter.Chapter, error) {
@@ -542,7 +554,7 @@ func buildCourse(row courseRow, chapters []chapter.Chapter) (*domaincourse.Cours
 		return nil, fmt.Errorf("postgres: course %q: %w", row.id, err)
 	}
 
-	c, err := domaincourse.Restore(id, title, summary, domaincourse.Status(row.status), chapters, row.createdAt, row.updatedAt)
+	c, err := domaincourse.Restore(id, row.ownerID, title, summary, domaincourse.Status(row.status), chapters, row.createdAt, row.updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: course %q: %w", row.id, err)
 	}

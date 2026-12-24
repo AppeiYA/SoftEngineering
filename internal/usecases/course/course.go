@@ -50,6 +50,42 @@ func loadCourse(ctx context.Context, repo outbound.CourseRepository, rawID strin
 	return stored, nil
 }
 
+// authorizeAuthor refuses a caller that is not an authenticated author. The
+// author role is required for the author management path (/me/courses).
+func authorizeAuthor(actor inbound.Identity) error {
+	if actor.UserID == "" {
+		return customerrors.Unauthorized("authentication_required", "authentication is required")
+	}
+	if !actor.HasRole(inbound.RoleAuthor) {
+		return customerrors.Forbidden("author_role_required", "the author role is required")
+	}
+	return nil
+}
+
+// authorizeOwner refuses a caller that does not own the course. A course of
+// another author is reported as not found, so the caller cannot tell it from
+// a missing course.
+func authorizeOwner(c *domaincourse.Course, actor inbound.Identity) error {
+	if c == nil || !c.IsOwnedBy(actor.UserID) {
+		return customerrors.NotFound("course_not_found", "course was not found")
+	}
+	return nil
+}
+
+// loadOwnedCourse loads a course and checks that the caller owns it. A
+// missing course, an unowned legacy row and a course of another author all
+// become the same public not-found error.
+func loadOwnedCourse(ctx context.Context, repo outbound.CourseRepository, rawID string, actor inbound.Identity) (outbound.StoredCourse, error) {
+	stored, err := loadCourse(ctx, repo, rawID)
+	if err != nil {
+		return outbound.StoredCourse{}, err
+	}
+	if err := authorizeOwner(stored.Course, actor); err != nil {
+		return outbound.StoredCourse{}, err
+	}
+	return stored, nil
+}
+
 // saveCourse stores a changed course together with the version it was loaded
 // at. A stale version means another writer saved the course first, so the
 // change is refused with a public conflict error. A removed chapter that
