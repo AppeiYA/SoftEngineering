@@ -1,8 +1,30 @@
 # Backend implementation roadmap
 
-Status: revised after a second review of the repository at commit `8aa985c`
-(`origin/main`). This is a documentation and planning change only. No Go code,
-migrations, routes, domain models or tests were changed.
+Status: updated after the Phase 3, A1 and 4 work landed. The review base of
+sections 1 to 8 is still commit `8aa985c`; the sections below are the plan and
+their wording is kept, except where a note names the newer state.
+
+Completed phases, in code on the implementation branch:
+
+- **Phase 0** - chapter reconciliation, `ErrChapterHasLessons` and the
+  `chapter_has_lessons` conflict.
+- **Phase 1** - database wiring in `cmd/api`, `/ready`, aggregate versions and
+  `ETag` on the Course routes.
+- **Phase 2A** - public discovery: `/public/courses` and
+  `/public/courses/:courseID`.
+- **Phase 2B** - author management under `/me/courses`, with owner checks.
+- **Phase 3** - users, authentication, roles and course ownership.
+- **Phase A1** - provider-independent AI foundation: language-model port, the
+  OpenAI-compatible adapter and the `ai_usage` table.
+- **Phase 4** - the author Lesson API (content, objectives, sections, blocks,
+  review lifecycle) and the public lesson reads.
+- **Phase 7A** - CI with a Docker-free unit job and a Postgres integration
+  job.
+
+Next: the reference source and extraction HTTP API with the worker command
+(first part of Phase A3), then the AI authoring domains. Phase A2 (tutor),
+Phase 5 (progress), Phase 7B (Docker and deployment) and Phase 6 (PWA)
+follow.
 
 This document replaces the earlier roadmap draft. The previous draft assumed
 that the repository held only Course and Chapter work. That is no longer true.
@@ -61,7 +83,7 @@ Inspection base: working branch fast-forwarded from `29accf4` to `origin/main`
 | API entrypoint | `cmd/api/main.go` builds config, logger, health use case and HTTP server. | Does not open the database, does not build any repository, id generator or domain use case, does not close a pool. |
 | Configuration, DB pool, ID generation | `internal/config` (HTTP, log, database settings; `APP_ENV` is `development`, `production` or `test`), `postgres.OpenPool` (pings the database and returns an error when it is unreachable), `idgen` UUID v4 generator with tests. `DATABASE_URL` is optional today. | Nothing blocking. Config has no test file. `cmd/api` does not enforce a database URL. |
 | Migrations runner | `cmd/migrate` (`up`, `down N`, `version`), embedded SQL via `migrations.FS`. | Nothing. |
-| Integration tests | `tests/integration`: `TestMain` starts PostgreSQL `16-alpine` through testcontainers, applies embedded migrations, tests all five repositories, the job queue and migration up/down. | Depends on Docker. `TestMain` exits with code 1 when Docker is missing, so a plain `go test ./...` fails on a machine without Docker. |
+| Integration tests | `tests/integration`: `TestMain` starts PostgreSQL `16-alpine` through testcontainers, applies embedded migrations, tests every repository, the job queue and migration up/down. | Depends on Docker. **Done:** the suite skips with a clear message when Docker is missing, and `REQUIRE_DOCKER_TESTS=1` makes CI fail instead of skipping. |
 | `docs/architecture/reference-material-and-ai-authoring.md` | Created by this revision. | Follow-up code work is in Phase A3. |
 | AI code | None. The `jobs` queue, worker pattern, logging, error model and source extraction model can support AI work. | All AI ports, domains, use cases, adapters, tables and tests. |
 | CI | No `.github/workflows` or other CI configuration. | Basic CI workflow and Docker-enabled integration job. |
@@ -98,10 +120,10 @@ revision:
 - `tests/integration` exits with code 1 when Docker is missing. The unit test
   command must exclude that package until the harness is changed to skip
   without Docker (section 13).
-- `migrations/README.md` still describes integration tests under
-  `internal/adapters/outbound/postgres` with `TEST_DATABASE_URL`. Actual tests
-  are in `tests/integration` with testcontainers. This is a documented
-  maintenance task.
+- `migrations/README.md` described integration tests under
+  `internal/adapters/outbound/postgres` with `TEST_DATABASE_URL`. **Done:** the
+  README now names `tests/integration`, testcontainers, Docker and
+  `REQUIRE_DOCKER_TESTS`, and states that `TEST_DATABASE_URL` is not used.
 - `reference_sources.archived` does not delete data, which is compatible with
   provenance retention. Hard deletion of an analysed source must not be
   introduced.
