@@ -99,6 +99,8 @@ func newPublicOnlyTestServer(t *testing.T, f *fakePublicCoursePorts) *http.Serve
 		Courses:       newTestCourseHandler(t, newFakeCoursePorts()),
 		PublicLessons: newTestPublicLessonHandler(t),
 		Lessons:       newTestLessonHandler(t),
+		Sources:       newTestSourceHandler(t),
+		Extractions:   newTestExtractionHandler(t),
 		Logger:        testLogger(),
 	})
 	if err != nil {

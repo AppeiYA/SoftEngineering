@@ -14,6 +14,8 @@ import (
 
 	httpadapter "github.com/seplatform/backend/internal/adapters/inbound/http"
 	"github.com/seplatform/backend/internal/adapters/outbound/authstatic"
+	"github.com/seplatform/backend/internal/adapters/outbound/extractor"
+	"github.com/seplatform/backend/internal/adapters/outbound/filestore"
 	"github.com/seplatform/backend/internal/adapters/outbound/idgen"
 	"github.com/seplatform/backend/internal/adapters/outbound/logging"
 	"github.com/seplatform/backend/internal/adapters/outbound/postgres"
@@ -24,6 +26,8 @@ import (
 	courseusecase "github.com/seplatform/backend/internal/usecases/course"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
 	lessonusecase "github.com/seplatform/backend/internal/usecases/lesson"
+	sourceusecase "github.com/seplatform/backend/internal/usecases/source"
+	sourceextractionusecase "github.com/seplatform/backend/internal/usecases/sourceextraction"
 )
 
 func main() {
@@ -131,6 +135,39 @@ func run() error {
 		return err
 	}
 
+	// Reference sources and extraction. Uploaded bytes live in the local file
+	// store; the worker command reads the same directory.
+	sourceRepo := postgres.NewReferenceSourceRepository(pool)
+	extractionRepo := postgres.NewSourceExtractionRepository(pool)
+	queue := postgres.NewPostgresJobQueue(pool, 5)
+	files, err := filestore.NewLocal(cfg.Storage.Dir)
+	if err != nil {
+		return err
+	}
+	sourceHandler, err := httpadapter.NewSourceHandler(httpadapter.SourceDependencies{
+		Register:       sourceusecase.NewRegisterSource(sourceRepo, ids, clock),
+		Update:         sourceusecase.NewUpdateSource(sourceRepo, clock),
+		Archive:        sourceusecase.NewArchiveSource(sourceRepo, clock),
+		Get:            sourceusecase.NewGetSource(sourceRepo),
+		List:           sourceusecase.NewListSources(sourceRepo),
+		AddAsset:       sourceusecase.NewAddSourceAsset(sourceRepo, ids, clock),
+		SupersedeAsset: sourceusecase.NewSupersedeSourceAsset(sourceRepo, clock),
+		Files:          files,
+		IDs:            ids,
+	})
+	if err != nil {
+		return err
+	}
+	extractionHandler, err := httpadapter.NewExtractionHandler(httpadapter.ExtractionDependencies{
+		Start:   sourceextractionusecase.NewStart(sourceRepo, extractionRepo, ids, queue, clock),
+		Get:     sourceextractionusecase.NewGet(extractionRepo),
+		List:    sourceextractionusecase.NewList(extractionRepo),
+		Process: sourceextractionusecase.NewProcess(sourceRepo, extractionRepo, files, extractor.NewText(), clock),
+	})
+	if err != nil {
+		return err
+	}
+
 	healthCheck := healthusecase.NewServiceHealth(
 		cfg.ServiceName,
 		cfg.Version,
@@ -148,6 +185,8 @@ func run() error {
 		Authenticator: authenticator,
 		Courses:       courseHandler,
 		Lessons:       lessonHandler,
+		Sources:       sourceHandler,
+		Extractions:   extractionHandler,
 		Logger:        logger,
 	})
 	if err != nil {

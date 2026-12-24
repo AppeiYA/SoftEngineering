@@ -36,6 +36,13 @@ type Config struct {
 	Database    Database
 	Auth        Auth
 	AI          AI
+	Storage     Storage
+}
+
+// Storage holds the local file storage settings for source material bytes.
+// The api and worker commands share the same directory.
+type Storage struct {
+	Dir string
 }
 
 // AI holds the language-model provider settings and the per-user daily
@@ -197,6 +204,8 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("config: AI_DAILY_TOKEN_QUOTA must not be negative")
 	}
 
+	storageDir := readString("FILE_STORAGE_DIR", "var/source-files")
+
 	return Config{
 		Env:         env,
 		ServiceName: readString("APP_NAME", "seplatform-api"),
@@ -222,6 +231,9 @@ func Load() (Config, error) {
 		Auth: Auth{
 			Mode:         authMode,
 			StaticTokens: authTokens,
+		},
+		Storage: Storage{
+			Dir: storageDir,
 		},
 		AI: AI{
 			Provider:          readString("AI_PROVIDER", ""),

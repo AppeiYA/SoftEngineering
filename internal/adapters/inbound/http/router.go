@@ -62,6 +62,29 @@ func AuthorLessonRoutes() []string {
 	return out
 }
 
+// authorSourceRoutes lists the authenticated reference source and extraction
+// routes. They live under /me and are registered in every environment.
+var authorSourceRoutes = []string{
+	"POST /me/sources",
+	"GET /me/sources",
+	"GET /me/sources/:sourceID",
+	"PATCH /me/sources/:sourceID",
+	"POST /me/sources/:sourceID/archive",
+	"POST /me/sources/:sourceID/assets",
+	"POST /me/sources/:sourceID/assets/:assetID/supersede",
+	"POST /me/sources/:sourceID/extractions",
+	"GET /me/sources/:sourceID/extractions",
+	"GET /me/extractions/:extractionID",
+	"POST /me/extractions/:extractionID/process",
+}
+
+// AuthorSourceRoutes returns a copy of the authenticated source route list.
+func AuthorSourceRoutes() []string {
+	out := make([]string, len(authorSourceRoutes))
+	copy(out, authorSourceRoutes)
+	return out
+}
+
 // registerRoutes connects URL paths to handlers.
 //
 // Health, readiness and the public catalog routes need no authentication and
@@ -119,6 +142,21 @@ func (s *Server) registerRoutes(deps Dependencies) error {
 	author.Post("/lessons/:lessonID/versions/:versionNumber/return-to-draft", l.ReturnToDraft)
 	author.Post("/lessons/:lessonID/versions/:versionNumber/publish", l.Publish)
 	author.Post("/lessons/:lessonID/drafts", l.CreateDraft)
+
+	sources := deps.Sources
+	author.Post("/sources", sources.Register)
+	author.Get("/sources", sources.List)
+	author.Get("/sources/:sourceID", sources.Get)
+	author.Patch("/sources/:sourceID", sources.Update)
+	author.Post("/sources/:sourceID/archive", sources.Archive)
+	author.Post("/sources/:sourceID/assets", sources.AddAsset)
+	author.Post("/sources/:sourceID/assets/:assetID/supersede", sources.SupersedeAsset)
+
+	extractions := deps.Extractions
+	author.Post("/sources/:sourceID/extractions", extractions.Start)
+	author.Get("/sources/:sourceID/extractions", extractions.List)
+	author.Get("/extractions/:extractionID", extractions.Get)
+	author.Post("/extractions/:extractionID/process", extractions.Process)
 
 	s.app.Use(func(c fiber.Ctx) error {
 		return fiber.ErrNotFound

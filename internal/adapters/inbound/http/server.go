@@ -29,6 +29,8 @@ type Dependencies struct {
 	Authenticator inbound.Authenticator
 	Courses       *CourseHandler
 	Lessons       *LessonHandler
+	Sources       *SourceHandler
+	Extractions   *ExtractionHandler
 	Logger        outbound.Logger
 }
 
@@ -66,6 +68,12 @@ func NewServer(cfg config.Config, deps Dependencies) (*Server, error) {
 	}
 	if deps.Lessons == nil {
 		return nil, fmt.Errorf("http: lesson use cases are required for the author routes: %s", strings.Join(authorLessonRoutes, ", "))
+	}
+	if deps.Sources == nil {
+		return nil, fmt.Errorf("http: source use cases are required for the author routes: %s", strings.Join(authorSourceRoutes, ", "))
+	}
+	if deps.Extractions == nil {
+		return nil, fmt.Errorf("http: extraction use cases are required for the author routes: %s", strings.Join(authorSourceRoutes, ", "))
 	}
 
 	server := &Server{env: cfg.Env, logger: deps.Logger}
