@@ -111,6 +111,7 @@ func newVersionTestServer(t *testing.T) *http.Server {
 		Lessons:       newTestLessonHandler(t),
 		Sources:       newTestSourceHandler(t),
 		Extractions:   newTestExtractionHandler(t),
+		Analyses:      newTestAnalysisHandler(t),
 		Logger:        testLogger(),
 	})
 	if err != nil {

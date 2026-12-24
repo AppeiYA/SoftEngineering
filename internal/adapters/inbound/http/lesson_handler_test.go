@@ -26,6 +26,7 @@ func newLessonTestServer(t *testing.T, f *fakeLessonPorts) *http.Server {
 		Lessons:       newTestLessonHandlerWith(t, f),
 		Sources:       newTestSourceHandler(t),
 		Extractions:   newTestExtractionHandler(t),
+		Analyses:      newTestAnalysisHandler(t),
 		Logger:        testLogger(),
 	})
 	if err != nil {

@@ -536,47 +536,6 @@ func TestGetAndList(t *testing.T) {
 	}
 }
 
-type fakeProcessor struct {
-	calls []string
-	view  inbound.SourceExtractionView
-	err   error
-}
-
-func (p *fakeProcessor) Process(_ context.Context, in inbound.ProcessSourceExtractionInput) (inbound.SourceExtractionView, error) {
-	p.calls = append(p.calls, in.ExtractionID)
-	return p.view, p.err
-}
-
-func TestWorkerClaimsCompletesAndFails(t *testing.T) {
-	queue := newFakeQueue()
-	queue.claimJobs = []outbound.Job{
-		{ID: "job-1", Type: sourceextractionuc.ExtractionJobType, Payload: []byte(`{"extraction_id":"ext-1"}`)},
-		{ID: "job-2", Type: sourceextractionuc.ExtractionJobType, Payload: []byte(`{"extraction_id":"ext-2"}`)},
-	}
-	processor := &fakeProcessor{}
-	worker := sourceextractionuc.NewWorker(queue, processor, nil, "worker-1")
-
-	processed, err := worker.RunOnce(context.Background())
-	if err != nil {
-		t.Fatalf("run once: %v", err)
-	}
-	if !processed || len(processor.calls) != 1 || processor.calls[0] != "ext-1" {
-		t.Fatalf("calls = %v processed=%v", processor.calls, processed)
-	}
-	if len(queue.completed) != 1 || queue.completed[0] != "job-1" {
-		t.Fatalf("completed = %v", queue.completed)
-	}
-
-	processor.err = errors.New("boom")
-	processed, err = worker.RunOnce(context.Background())
-	if !processed || err == nil {
-		t.Fatalf("expected failed job, processed=%v err=%v", processed, err)
-	}
-	if !strings.Contains(queue.failed["job-2"], "boom") {
-		t.Fatalf("failed = %v", queue.failed)
-	}
-}
-
 func mustExtractionID(t *testing.T, raw string) domainsourceextraction.ID {
 	t.Helper()
 	id, err := domainsourceextraction.NewID(raw)

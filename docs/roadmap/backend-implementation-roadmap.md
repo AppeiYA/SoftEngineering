@@ -1,8 +1,9 @@
 # Backend implementation roadmap
 
-Status: updated after the Phase 3, A1 and 4 work landed. The review base of
-sections 1 to 8 is still commit `8aa985c`; the sections below are the plan and
-their wording is kept, except where a note names the newer state.
+Status: updated after the Phase 3, A1, 4 and the first part of A3 landed.
+The review base of sections 1 to 8 is still commit `8aa985c`; the sections
+below are the plan and their wording is kept, except where a note names the
+newer state.
 
 Completed phases, in code on the implementation branch:
 
@@ -20,11 +21,13 @@ Completed phases, in code on the implementation branch:
   review lifecycle) and the public lesson reads.
 - **Phase 7A** - CI with a Docker-free unit job and a Postgres integration
   job.
+- **Phase A3, first part** - the reference source and extraction HTTP API,
+the generic job worker command, and the source analysis stage (domain,
+migration `000008`, repository, use cases, routes and its worker job).
 
-Next: the reference source and extraction HTTP API with the worker command
-(first part of Phase A3), then the AI authoring domains. Phase A2 (tutor),
-Phase 5 (progress), Phase 7B (Docker and deployment) and Phase 6 (PWA)
-follow.
+Next: curriculum mapping and lesson generation with validation and the
+application receipt (the rest of Phase A3). Phase A2 (tutor), Phase 5
+(progress), Phase 7B (Docker and deployment) and Phase 6 (PWA) follow.
 
 This document replaces the earlier roadmap draft. The previous draft assumed
 that the repository held only Course and Chapter work. That is no longer true.

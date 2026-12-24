@@ -31,6 +31,7 @@ type Dependencies struct {
 	Lessons       *LessonHandler
 	Sources       *SourceHandler
 	Extractions   *ExtractionHandler
+	Analyses      *AnalysisHandler
 	Logger        outbound.Logger
 }
 
@@ -74,6 +75,9 @@ func NewServer(cfg config.Config, deps Dependencies) (*Server, error) {
 	}
 	if deps.Extractions == nil {
 		return nil, fmt.Errorf("http: extraction use cases are required for the author routes: %s", strings.Join(authorSourceRoutes, ", "))
+	}
+	if deps.Analyses == nil {
+		return nil, fmt.Errorf("http: analysis use cases are required for the author routes: %s", strings.Join(authorSourceRoutes, ", "))
 	}
 
 	server := &Server{env: cfg.Env, logger: deps.Logger}

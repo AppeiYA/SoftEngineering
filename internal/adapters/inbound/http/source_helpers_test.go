@@ -62,6 +62,25 @@ func (f *fakeExtractionPorts) Process(ctx context.Context, in inbound.ProcessSou
 	return inbound.SourceExtractionView{}, nil
 }
 
+// fakeAnalysisPorts implements every source analysis inbound port.
+type fakeAnalysisPorts struct{}
+
+func (f *fakeAnalysisPorts) Start(ctx context.Context, in inbound.StartSourceAnalysisInput) (inbound.SourceAnalysisView, error) {
+	return inbound.SourceAnalysisView{}, nil
+}
+
+func (f *fakeAnalysisPorts) Get(ctx context.Context, in inbound.GetSourceAnalysisInput) (inbound.SourceAnalysisView, error) {
+	return inbound.SourceAnalysisView{}, nil
+}
+
+func (f *fakeAnalysisPorts) List(ctx context.Context, in inbound.ListSourceAnalysesInput) (inbound.SourceAnalysisList, error) {
+	return inbound.SourceAnalysisList{}, nil
+}
+
+func (f *fakeAnalysisPorts) Process(ctx context.Context, in inbound.ProcessSourceAnalysisInput) (inbound.SourceAnalysisView, error) {
+	return inbound.SourceAnalysisView{}, nil
+}
+
 // fakeFileStorage accepts any write and reads back an empty stream.
 type fakeFileStorage struct{}
 
@@ -116,6 +135,22 @@ func newTestExtractionHandler(t *testing.T) *http.ExtractionHandler {
 	})
 	if err != nil {
 		t.Fatalf("build extraction handler: %v", err)
+	}
+	return handler
+}
+
+// newTestAnalysisHandler builds the analysis handler with fake ports.
+func newTestAnalysisHandler(t *testing.T) *http.AnalysisHandler {
+	t.Helper()
+	ports := &fakeAnalysisPorts{}
+	handler, err := http.NewAnalysisHandler(http.AnalysisDependencies{
+		Start:   ports,
+		Get:     ports,
+		List:    ports,
+		Process: ports,
+	})
+	if err != nil {
+		t.Fatalf("build analysis handler: %v", err)
 	}
 	return handler
 }

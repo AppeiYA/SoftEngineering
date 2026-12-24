@@ -13,6 +13,7 @@ import (
 	"time"
 
 	httpadapter "github.com/seplatform/backend/internal/adapters/inbound/http"
+	"github.com/seplatform/backend/internal/adapters/outbound/aihttp"
 	"github.com/seplatform/backend/internal/adapters/outbound/authstatic"
 	"github.com/seplatform/backend/internal/adapters/outbound/extractor"
 	"github.com/seplatform/backend/internal/adapters/outbound/filestore"
@@ -21,12 +22,15 @@ import (
 	"github.com/seplatform/backend/internal/adapters/outbound/postgres"
 	"github.com/seplatform/backend/internal/config"
 	"github.com/seplatform/backend/internal/ports/inbound"
+	"github.com/seplatform/backend/internal/ports/outbound"
+	aiusecase "github.com/seplatform/backend/internal/usecases/ai"
 	authusecase "github.com/seplatform/backend/internal/usecases/auth"
 	catalogusecase "github.com/seplatform/backend/internal/usecases/catalog"
 	courseusecase "github.com/seplatform/backend/internal/usecases/course"
 	healthusecase "github.com/seplatform/backend/internal/usecases/health"
 	lessonusecase "github.com/seplatform/backend/internal/usecases/lesson"
 	sourceusecase "github.com/seplatform/backend/internal/usecases/source"
+	sourceanalysisusecase "github.com/seplatform/backend/internal/usecases/sourceanalysis"
 	sourceextractionusecase "github.com/seplatform/backend/internal/usecases/sourceextraction"
 )
 
@@ -168,6 +172,42 @@ func run() error {
 		return err
 	}
 
+	// The shared AI port. Without a configured provider the adapter is absent
+	// and the completion use case answers ai_not_configured; no vendor SDK is
+	// linked into the binary.
+	var languageModel outbound.LanguageModel
+	if strings.TrimSpace(cfg.AI.BaseURL) != "" {
+		languageModel, err = aihttp.NewClient(aihttp.Options{
+			BaseURL: cfg.AI.BaseURL,
+			APIKey:  cfg.AI.APIKey,
+			Timeout: cfg.AI.Timeout,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	aiCompletion := aiusecase.NewComplete(
+		languageModel,
+		postgres.NewAIUsageRepository(pool),
+		ids,
+		clock,
+		logger,
+		cfg.AI.Provider,
+		cfg.AI.Model,
+		aiusecase.Quota{DailyRequests: cfg.AI.DailyRequestQuota, DailyTokens: cfg.AI.DailyTokenQuota},
+	)
+
+	analysisRepo := postgres.NewSourceAnalysisRepository(pool)
+	analysisHandler, err := httpadapter.NewAnalysisHandler(httpadapter.AnalysisDependencies{
+		Start:   sourceanalysisusecase.NewStart(analysisRepo, extractionRepo, sourceRepo, ids, queue, clock),
+		Get:     sourceanalysisusecase.NewGet(analysisRepo),
+		List:    sourceanalysisusecase.NewList(analysisRepo, extractionRepo, sourceRepo),
+		Process: sourceanalysisusecase.NewProcess(analysisRepo, extractionRepo, sourceRepo, files, aiCompletion, ids, clock),
+	})
+	if err != nil {
+		return err
+	}
+
 	healthCheck := healthusecase.NewServiceHealth(
 		cfg.ServiceName,
 		cfg.Version,
@@ -187,6 +227,7 @@ func run() error {
 		Lessons:       lessonHandler,
 		Sources:       sourceHandler,
 		Extractions:   extractionHandler,
+		Analyses:      analysisHandler,
 		Logger:        logger,
 	})
 	if err != nil {

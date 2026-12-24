@@ -76,6 +76,10 @@ var authorSourceRoutes = []string{
 	"GET /me/sources/:sourceID/extractions",
 	"GET /me/extractions/:extractionID",
 	"POST /me/extractions/:extractionID/process",
+	"POST /me/extractions/:extractionID/analyses",
+	"GET /me/extractions/:extractionID/analyses",
+	"GET /me/analyses/:analysisID",
+	"POST /me/analyses/:analysisID/process",
 }
 
 // AuthorSourceRoutes returns a copy of the authenticated source route list.
@@ -157,6 +161,12 @@ func (s *Server) registerRoutes(deps Dependencies) error {
 	author.Get("/sources/:sourceID/extractions", extractions.List)
 	author.Get("/extractions/:extractionID", extractions.Get)
 	author.Post("/extractions/:extractionID/process", extractions.Process)
+
+	analyses := deps.Analyses
+	author.Post("/extractions/:extractionID/analyses", analyses.Start)
+	author.Get("/extractions/:extractionID/analyses", analyses.List)
+	author.Get("/analyses/:analysisID", analyses.Get)
+	author.Post("/analyses/:analysisID/process", analyses.Process)
 
 	s.app.Use(func(c fiber.Ctx) error {
 		return fiber.ErrNotFound
