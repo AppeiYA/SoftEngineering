@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 
+	domainreferencesource "github.com/seplatform/backend/internal/domain/referencesource"
 	domainsourceextraction "github.com/seplatform/backend/internal/domain/sourceextraction"
 	"github.com/seplatform/backend/internal/ports/inbound"
 	"github.com/seplatform/backend/internal/ports/outbound"
@@ -38,6 +39,53 @@ func loadExtraction(ctx context.Context, repo outbound.SourceExtractionRepositor
 		return outbound.StoredSourceExtraction{}, customerrors.NotFound("source_extraction_not_found", "source extraction was not found")
 	}
 	return stored, nil
+}
+
+// requireOwnedSource loads the source of an operation and reports it as not
+// found when it is missing or belongs to another user. The extraction routes
+// use this so a caller cannot read or start work on another author's source.
+func requireOwnedSource(ctx context.Context, sources outbound.ReferenceSourceRepository, rawSourceID string, actor inbound.Identity) error {
+	if actor.UserID == "" {
+		return customerrors.Unauthorized("authentication_required", "authentication is required")
+	}
+	id, err := domainreferencesource.NewID(rawSourceID)
+	if err != nil {
+		return customerrors.NotFound("reference_source_not_found", "reference source was not found")
+	}
+	stored, err := sources.FindByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, outbound.ErrReferenceSourceNotFound) {
+			return customerrors.NotFound("reference_source_not_found", "reference source was not found")
+		}
+		return customerrors.Wrap(err, customerrors.KindInternal, "reference_source_load_failed", "reference source could not be loaded")
+	}
+	if stored.Source == nil || stored.Source.OwnerID() == "" || stored.Source.OwnerID() != actor.UserID {
+		return customerrors.NotFound("reference_source_not_found", "reference source was not found")
+	}
+	return nil
+}
+
+// requireExtractionOwner checks that the caller owns the source of one
+// extraction. Another owner's extraction is reported as not found.
+func requireExtractionOwner(ctx context.Context, sources outbound.ReferenceSourceRepository, extraction *domainsourceextraction.Extraction, actor inbound.Identity) error {
+	if actor.UserID == "" {
+		return customerrors.Unauthorized("authentication_required", "authentication is required")
+	}
+	id, err := domainreferencesource.NewID(extraction.SourceID().String())
+	if err != nil {
+		return customerrors.NotFound("source_extraction_not_found", "source extraction was not found")
+	}
+	stored, err := sources.FindByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, outbound.ErrReferenceSourceNotFound) {
+			return customerrors.NotFound("source_extraction_not_found", "source extraction was not found")
+		}
+		return customerrors.Wrap(err, customerrors.KindInternal, "reference_source_load_failed", "reference source could not be loaded")
+	}
+	if stored.Source == nil || stored.Source.OwnerID() == "" || stored.Source.OwnerID() != actor.UserID {
+		return customerrors.NotFound("source_extraction_not_found", "source extraction was not found")
+	}
+	return nil
 }
 
 func saveExtraction(ctx context.Context, repo outbound.SourceExtractionRepository, stored outbound.StoredSourceExtraction) error {

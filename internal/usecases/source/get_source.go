@@ -21,7 +21,7 @@ func NewGetSource(repo outbound.ReferenceSourceRepository) *GetSource {
 
 // Get loads the aggregate and maps it to the detail view.
 func (u *GetSource) Get(ctx context.Context, in inbound.GetReferenceSourceInput) (inbound.ReferenceSourceView, error) {
-	stored, err := loadSource(ctx, u.repo, in.SourceID)
+	stored, err := loadSource(ctx, u.repo, in.SourceID, in.Actor)
 	if err != nil {
 		return inbound.ReferenceSourceView{}, err
 	}

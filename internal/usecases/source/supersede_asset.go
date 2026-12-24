@@ -32,7 +32,7 @@ func (u *SupersedeSourceAsset) SupersedeAsset(ctx context.Context, in inbound.Su
 	if err != nil {
 		return inbound.ReferenceSourceView{}, err
 	}
-	stored, err := loadSource(ctx, u.repo, sourceID.String())
+	stored, err := loadSource(ctx, u.repo, sourceID.String(), in.Actor)
 	if err != nil {
 		return inbound.ReferenceSourceView{}, err
 	}
