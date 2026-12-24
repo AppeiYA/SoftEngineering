@@ -320,7 +320,9 @@ func TestCourseRepositoryUpdateKeepsChaptersThatHaveLessons(t *testing.T) {
 		t.Fatalf("version = %d, want 2", reloaded.Version)
 	}
 
-	order := []string{"course-lesson-ch-2", "course-lesson-ch-1", "course-lesson-ch-4"}
+	// Moving ch-3 to the front gives ch-3, ch-1, ch-2. Adding ch-4 appends it.
+	// Removing ch-3 then leaves ch-1, ch-2, ch-4, renumbered from 1.
+	order := []string{"course-lesson-ch-1", "course-lesson-ch-2", "course-lesson-ch-4"}
 	chapters := reloaded.Course.Chapters()
 	if len(chapters) != len(order) {
 		t.Fatalf("chapters = %d, want %d", len(chapters), len(order))
@@ -333,11 +335,11 @@ func TestCourseRepositoryUpdateKeepsChaptersThatHaveLessons(t *testing.T) {
 			t.Fatalf("chapter %d position = %d, want %d", i, chapters[i].Position().Int(), i+1)
 		}
 	}
-	if chapters[1].Title().String() != "Renamed chapter" {
-		t.Fatalf("renamed chapter title = %q, want Renamed chapter", chapters[1].Title().String())
+	if chapters[0].Title().String() != "Renamed chapter" {
+		t.Fatalf("renamed chapter title = %q, want Renamed chapter", chapters[0].Title().String())
 	}
-	if !chapters[1].CreatedAt().Equal(testBase.Add(2 * time.Minute)) {
-		t.Fatalf("renamed chapter created at = %s, want its original create time", chapters[1].CreatedAt())
+	if !chapters[0].CreatedAt().Equal(testBase.Add(time.Minute)) {
+		t.Fatalf("renamed chapter created at = %s, want its original create time", chapters[0].CreatedAt())
 	}
 
 	var lessonRows int
