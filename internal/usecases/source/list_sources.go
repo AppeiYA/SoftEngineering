@@ -28,6 +28,9 @@ func NewListSources(repo outbound.ReferenceSourceRepository) *ListSources {
 
 // List applies paging defaults, loads one page and maps it to list items.
 func (u *ListSources) List(ctx context.Context, in inbound.ListReferenceSourcesInput) (inbound.ReferenceSourceList, error) {
+	if in.Actor.UserID == "" {
+		return inbound.ReferenceSourceList{}, customerrors.Unauthorized("authentication_required", "authentication is required")
+	}
 	page := in.Page
 	if page < 1 {
 		page = defaultPage
@@ -40,9 +43,12 @@ func (u *ListSources) List(ctx context.Context, in inbound.ListReferenceSourcesI
 		pageSize = maxPageSize
 	}
 
+	// The owner filter is applied in the repository, so paging and the total
+	// count cover only the caller's own sources.
 	sources, total, err := u.repo.List(ctx, outbound.ReferenceSourceFilter{
-		Limit:  pageSize,
-		Offset: (page - 1) * pageSize,
+		Limit:   pageSize,
+		Offset:  (page - 1) * pageSize,
+		OwnerID: in.Actor.UserID,
 	})
 	if err != nil {
 		return inbound.ReferenceSourceList{}, customerrors.Wrap(err, customerrors.KindInternal, "reference_source_list_failed", "reference sources could not be listed")

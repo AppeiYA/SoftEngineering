@@ -301,6 +301,7 @@ func (h *SourceHandler) Update(c fiber.Ctx) error {
 	}
 
 	view, err := h.update.Update(c.Context(), inbound.UpdateReferenceSourceInput{
+		Actor:               actor,
 		SourceID:            sourceID,
 		Title:               req.Title,
 		SourceType:          req.SourceType,
@@ -329,7 +330,8 @@ func (h *SourceHandler) Update(c fiber.Ctx) error {
 
 // Archive handles POST /me/sources/:sourceID/archive.
 func (h *SourceHandler) Archive(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	sourceID, err := h.sourceID(c)
@@ -337,7 +339,7 @@ func (h *SourceHandler) Archive(c fiber.Ctx) error {
 		return err
 	}
 
-	view, err := h.archive.Archive(c.Context(), inbound.ArchiveReferenceSourceInput{SourceID: sourceID})
+	view, err := h.archive.Archive(c.Context(), inbound.ArchiveReferenceSourceInput{Actor: actor, SourceID: sourceID})
 	if err != nil {
 		return err
 	}
@@ -346,7 +348,8 @@ func (h *SourceHandler) Archive(c fiber.Ctx) error {
 
 // Get handles GET /me/sources/:sourceID.
 func (h *SourceHandler) Get(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	sourceID, err := h.sourceID(c)
@@ -354,16 +357,17 @@ func (h *SourceHandler) Get(c fiber.Ctx) error {
 		return err
 	}
 
-	view, err := h.get.Get(c.Context(), inbound.GetReferenceSourceInput{SourceID: sourceID})
+	view, err := h.get.Get(c.Context(), inbound.GetReferenceSourceInput{Actor: actor, SourceID: sourceID})
 	if err != nil {
 		return err
 	}
 	return response.OK(c, newSourceResponse(view))
 }
 
-// List handles GET /me/sources.
+// List handles GET /me/sources. The page holds only the caller's sources.
 func (h *SourceHandler) List(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	page, err := queryInt(c, "page")
@@ -375,7 +379,7 @@ func (h *SourceHandler) List(c fiber.Ctx) error {
 		return err
 	}
 
-	list, err := h.list.List(c.Context(), inbound.ListReferenceSourcesInput{Page: page, PageSize: pageSize})
+	list, err := h.list.List(c.Context(), inbound.ListReferenceSourcesInput{Actor: actor, Page: page, PageSize: pageSize})
 	if err != nil {
 		return err
 	}
@@ -386,7 +390,8 @@ func (h *SourceHandler) List(c fiber.Ctx) error {
 // the file storage adapter first; the asset metadata is recorded only when the
 // write succeeded.
 func (h *SourceHandler) AddAsset(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	sourceID, err := h.sourceID(c)
@@ -419,6 +424,7 @@ func (h *SourceHandler) AddAsset(c fiber.Ctx) error {
 	}
 
 	view, err := h.addAsset.AddAsset(c.Context(), inbound.AddSourceAssetInput{
+		Actor:            actor,
 		SourceID:         sourceID,
 		StorageKey:       stored.Key,
 		OriginalFilename: header.Filename,
@@ -436,7 +442,8 @@ func (h *SourceHandler) AddAsset(c fiber.Ctx) error {
 
 // SupersedeAsset handles POST /me/sources/:sourceID/assets/:assetID/supersede.
 func (h *SourceHandler) SupersedeAsset(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	sourceID, err := h.sourceID(c)
@@ -449,6 +456,7 @@ func (h *SourceHandler) SupersedeAsset(c fiber.Ctx) error {
 	}
 
 	view, err := h.supersedeAsset.SupersedeAsset(c.Context(), inbound.SupersedeSourceAssetInput{
+		Actor:    actor,
 		SourceID: sourceID,
 		AssetID:  assetID,
 	})

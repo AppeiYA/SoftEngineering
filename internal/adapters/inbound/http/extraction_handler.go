@@ -187,7 +187,8 @@ func newExtractionListResponse(list inbound.SourceExtractionList) extractionList
 // Start handles POST /me/sources/:sourceID/extractions. It records a pending
 // attempt and enqueues the job; the worker parses the file.
 func (h *ExtractionHandler) Start(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	sourceID, err := requirePathParam(c, "sourceID", "source_id_invalid", "source id is required")
@@ -200,6 +201,7 @@ func (h *ExtractionHandler) Start(c fiber.Ctx) error {
 	}
 
 	view, err := h.start.Start(c.Context(), inbound.StartSourceExtractionInput{
+		Actor:    actor,
 		SourceID: sourceID,
 		AssetID:  req.AssetID,
 	})
@@ -211,7 +213,8 @@ func (h *ExtractionHandler) Start(c fiber.Ctx) error {
 
 // List handles GET /me/sources/:sourceID/extractions.
 func (h *ExtractionHandler) List(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	sourceID, err := requirePathParam(c, "sourceID", "source_id_invalid", "source id is required")
@@ -228,6 +231,7 @@ func (h *ExtractionHandler) List(c fiber.Ctx) error {
 	}
 
 	list, err := h.list.List(c.Context(), inbound.ListSourceExtractionsInput{
+		Actor:    actor,
 		SourceID: sourceID,
 		Page:     page,
 		PageSize: pageSize,
@@ -240,7 +244,8 @@ func (h *ExtractionHandler) List(c fiber.Ctx) error {
 
 // Get handles GET /me/extractions/:extractionID.
 func (h *ExtractionHandler) Get(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	extractionID, err := requirePathParam(c, "extractionID", "extraction_id_invalid", "extraction id is required")
@@ -248,7 +253,7 @@ func (h *ExtractionHandler) Get(c fiber.Ctx) error {
 		return err
 	}
 
-	view, err := h.get.Get(c.Context(), inbound.GetSourceExtractionInput{ExtractionID: extractionID})
+	view, err := h.get.Get(c.Context(), inbound.GetSourceExtractionInput{Actor: actor, ExtractionID: extractionID})
 	if err != nil {
 		return err
 	}
@@ -258,7 +263,8 @@ func (h *ExtractionHandler) Get(c fiber.Ctx) error {
 // Process handles POST /me/extractions/:extractionID/process. The worker calls
 // the same use case; this route runs one attempt on demand.
 func (h *ExtractionHandler) Process(c fiber.Ctx) error {
-	if _, err := callerIdentity(c); err != nil {
+	actor, err := callerIdentity(c)
+	if err != nil {
 		return err
 	}
 	extractionID, err := requirePathParam(c, "extractionID", "extraction_id_invalid", "extraction id is required")
@@ -266,7 +272,7 @@ func (h *ExtractionHandler) Process(c fiber.Ctx) error {
 		return err
 	}
 
-	view, err := h.process.Process(c.Context(), inbound.ProcessSourceExtractionInput{ExtractionID: extractionID})
+	view, err := h.process.Process(c.Context(), inbound.ProcessSourceExtractionInput{Actor: actor, ExtractionID: extractionID})
 	if err != nil {
 		return err
 	}

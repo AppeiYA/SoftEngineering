@@ -33,7 +33,9 @@ type RegisterReferenceSourceInput struct {
 }
 
 // UpdateReferenceSourceInput replaces the descriptive fields of one source.
+// Actor is the verified caller; only the owner may change a source.
 type UpdateReferenceSourceInput struct {
+	Actor    Identity
 	SourceID string
 
 	Title string
@@ -61,18 +63,22 @@ type UpdateReferenceSourceInput struct {
 	OwnerID      string
 }
 
-// ArchiveReferenceSourceInput archives one source.
+// ArchiveReferenceSourceInput archives one source. Only the owner may archive
+// it.
 type ArchiveReferenceSourceInput struct {
+	Actor    Identity
 	SourceID string
 }
 
-// GetReferenceSourceInput asks for one source.
+// GetReferenceSourceInput asks for one source. Only the owner may read it.
 type GetReferenceSourceInput struct {
+	Actor    Identity
 	SourceID string
 }
 
-// ListReferenceSourcesInput asks for one page of sources.
+// ListReferenceSourcesInput asks for one page of the caller's own sources.
 type ListReferenceSourcesInput struct {
+	Actor    Identity
 	Page     int
 	PageSize int
 }
@@ -80,6 +86,7 @@ type ListReferenceSourcesInput struct {
 // AddSourceAssetInput registers an uploaded file for a source. The bytes are
 // stored by the file storage adapter before this call.
 type AddSourceAssetInput struct {
+	Actor            Identity
 	SourceID         string
 	StorageKey       string
 	OriginalFilename string
@@ -90,6 +97,7 @@ type AddSourceAssetInput struct {
 
 // SupersedeSourceAssetInput retires one active asset.
 type SupersedeSourceAssetInput struct {
+	Actor    Identity
 	SourceID string
 	AssetID  string
 }

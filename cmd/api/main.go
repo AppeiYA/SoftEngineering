@@ -160,8 +160,8 @@ func run() error {
 	}
 	extractionHandler, err := httpadapter.NewExtractionHandler(httpadapter.ExtractionDependencies{
 		Start:   sourceextractionusecase.NewStart(sourceRepo, extractionRepo, ids, queue, clock),
-		Get:     sourceextractionusecase.NewGet(extractionRepo),
-		List:    sourceextractionusecase.NewList(extractionRepo),
+		Get:     sourceextractionusecase.NewGet(extractionRepo, sourceRepo),
+		List:    sourceextractionusecase.NewList(extractionRepo, sourceRepo),
 		Process: sourceextractionusecase.NewProcess(sourceRepo, extractionRepo, files, extractor.NewText(), clock),
 	})
 	if err != nil {

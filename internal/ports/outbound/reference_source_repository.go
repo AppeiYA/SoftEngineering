@@ -21,10 +21,12 @@ type StoredReferenceSource struct {
 	Version int64
 }
 
-// ReferenceSourceFilter selects one page of sources.
+// ReferenceSourceFilter selects one page of sources. An OwnerID limits the
+// page to the sources of that owner.
 type ReferenceSourceFilter struct {
-	Limit  int
-	Offset int
+	Limit   int
+	Offset  int
+	OwnerID string
 }
 
 // ReferenceSourceRepository stores and loads whole ReferenceSource

@@ -14,6 +14,12 @@ import (
 
 var testBase = time.Date(2026, time.December, 12, 10, 0, 0, 0, time.UTC)
 
+// testActor is the owner of every source the tests register.
+var testActor = inbound.Identity{UserID: "owner-1"}
+
+// otherActor is a second author who must never reach the first author's source.
+var otherActor = inbound.Identity{UserID: "owner-2"}
+
 type fakeRepo struct {
 	sources    map[string]outbound.StoredReferenceSource
 	createErr  error
@@ -162,6 +168,7 @@ func TestAddSourceAsset(t *testing.T) {
 
 	add := sourceuc.NewAddSourceAsset(repo, &fakeIDs{next: "asset-1"}, fixedClock)
 	view, err := add.AddAsset(context.Background(), inbound.AddSourceAssetInput{
+		Actor:            testActor,
 		SourceID:         "src-1",
 		StorageKey:       "sources/reference.pdf",
 		OriginalFilename: "reference.pdf",
@@ -191,7 +198,7 @@ func TestAddSourceAsset(t *testing.T) {
 	}
 
 	supersede := sourceuc.NewSupersedeSourceAsset(repo, fixedClock)
-	view, err = supersede.SupersedeAsset(context.Background(), inbound.SupersedeSourceAssetInput{SourceID: "src-1", AssetID: "asset-1"})
+	view, err = supersede.SupersedeAsset(context.Background(), inbound.SupersedeSourceAssetInput{Actor: testActor, SourceID: "src-1", AssetID: "asset-1"})
 	if err != nil {
 		t.Fatalf("supersede: %v", err)
 	}
@@ -209,6 +216,7 @@ func TestUpdateSource(t *testing.T) {
 
 	update := sourceuc.NewUpdateSource(repo, func() time.Time { return testBase.Add(time.Minute) })
 	view, err := update.Update(context.Background(), inbound.UpdateReferenceSourceInput{
+		Actor:           testActor,
 		SourceID:        "src-1",
 		Title:           "Updated",
 		SourceType:      "book",
@@ -236,7 +244,7 @@ func TestArchiveSource(t *testing.T) {
 	}
 
 	archive := sourceuc.NewArchiveSource(repo, func() time.Time { return testBase.Add(time.Minute) })
-	view, err := archive.Archive(context.Background(), inbound.ArchiveReferenceSourceInput{SourceID: "src-1"})
+	view, err := archive.Archive(context.Background(), inbound.ArchiveReferenceSourceInput{Actor: testActor, SourceID: "src-1"})
 	if err != nil {
 		t.Fatalf("archive: %v", err)
 	}
@@ -248,7 +256,7 @@ func TestArchiveSource(t *testing.T) {
 func TestGetSourceMissing(t *testing.T) {
 	repo := newFakeRepo()
 	get := sourceuc.NewGetSource(repo)
-	_, err := get.Get(context.Background(), inbound.GetReferenceSourceInput{SourceID: "missing"})
+	_, err := get.Get(context.Background(), inbound.GetReferenceSourceInput{Actor: testActor, SourceID: "missing"})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -263,7 +271,7 @@ func TestGetSourceMissing(t *testing.T) {
 func TestListSourcesAppliesPaging(t *testing.T) {
 	repo := newFakeRepo()
 	list := sourceuc.NewListSources(repo)
-	_, err := list.List(context.Background(), inbound.ListReferenceSourcesInput{Page: 2, PageSize: 500})
+	_, err := list.List(context.Background(), inbound.ListReferenceSourcesInput{Actor: testActor, Page: 2, PageSize: 500})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -284,6 +292,7 @@ func TestUpdateSourceConflict(t *testing.T) {
 	repo.updateErr = outbound.ErrReferenceSourceConflict
 	update := sourceuc.NewUpdateSource(repo, func() time.Time { return testBase.Add(time.Minute) })
 	_, err := update.Update(context.Background(), inbound.UpdateReferenceSourceInput{
+		Actor:        testActor,
 		SourceID:     "src-1",
 		Title:        "Updated",
 		SourceType:   "book",
@@ -301,4 +310,107 @@ func mustSourceID(t *testing.T, raw string) domainreferencesource.ID {
 		t.Fatalf("id: %v", err)
 	}
 	return id
+}
+
+func TestListSourcesScopesToCaller(t *testing.T) {
+	repo := newFakeRepo()
+	list := sourceuc.NewListSources(repo)
+	if _, err := list.List(context.Background(), inbound.ListReferenceSourcesInput{Actor: otherActor}); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if repo.lastFilter.OwnerID != otherActor.UserID {
+		t.Fatalf("owner filter = %q, want %q", repo.lastFilter.OwnerID, otherActor.UserID)
+	}
+}
+
+func TestSourceOperationsRejectOtherOwner(t *testing.T) {
+	ctx := context.Background()
+	newRepoWithSource := func(t *testing.T) *fakeRepo {
+		t.Helper()
+		repo := newFakeRepo()
+		register := sourceuc.NewRegisterSource(repo, &fakeIDs{next: "src-1"}, fixedClock)
+		if _, err := register.Register(ctx, registerInput()); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		return repo
+	}
+
+	t.Run("get", func(t *testing.T) {
+		repo := newRepoWithSource(t)
+		_, err := sourceuc.NewGetSource(repo).Get(ctx, inbound.GetReferenceSourceInput{Actor: otherActor, SourceID: "src-1"})
+		if customerrors.CodeOf(err) != "reference_source_not_found" || customerrors.KindOf(err) != customerrors.KindNotFound {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("update", func(t *testing.T) {
+		repo := newRepoWithSource(t)
+		_, err := sourceuc.NewUpdateSource(repo, fixedClock).Update(ctx, inbound.UpdateReferenceSourceInput{
+			Actor:        otherActor,
+			SourceID:     "src-1",
+			Title:        "Hijacked",
+			SourceType:   "book",
+			AccessPolicy: "public",
+		})
+		if customerrors.CodeOf(err) != "reference_source_not_found" {
+			t.Fatalf("error = %v", err)
+		}
+		if repo.updates != 0 {
+			t.Fatalf("updates = %d, want 0", repo.updates)
+		}
+	})
+
+	t.Run("archive", func(t *testing.T) {
+		repo := newRepoWithSource(t)
+		_, err := sourceuc.NewArchiveSource(repo, fixedClock).Archive(ctx, inbound.ArchiveReferenceSourceInput{Actor: otherActor, SourceID: "src-1"})
+		if customerrors.CodeOf(err) != "reference_source_not_found" {
+			t.Fatalf("error = %v", err)
+		}
+		if repo.updates != 0 {
+			t.Fatalf("updates = %d, want 0", repo.updates)
+		}
+	})
+
+	t.Run("add asset", func(t *testing.T) {
+		repo := newRepoWithSource(t)
+		_, err := sourceuc.NewAddSourceAsset(repo, &fakeIDs{next: "asset-1"}, fixedClock).AddAsset(ctx, inbound.AddSourceAssetInput{
+			Actor:            otherActor,
+			SourceID:         "src-1",
+			StorageKey:       "sources/other.pdf",
+			OriginalFilename: "other.pdf",
+			ContentType:      "application/pdf",
+			SizeBytes:        10,
+			Checksum:         "checksum-2",
+		})
+		if customerrors.CodeOf(err) != "reference_source_not_found" {
+			t.Fatalf("error = %v", err)
+		}
+		if repo.updates != 0 {
+			t.Fatalf("updates = %d, want 0", repo.updates)
+		}
+	})
+
+	t.Run("supersede asset", func(t *testing.T) {
+		repo := newRepoWithSource(t)
+		add := sourceuc.NewAddSourceAsset(repo, &fakeIDs{next: "asset-1"}, fixedClock)
+		if _, err := add.AddAsset(ctx, inbound.AddSourceAssetInput{
+			Actor:            testActor,
+			SourceID:         "src-1",
+			StorageKey:       "sources/reference.pdf",
+			OriginalFilename: "reference.pdf",
+			ContentType:      "application/pdf",
+			SizeBytes:        2048,
+			Checksum:         "checksum-1",
+		}); err != nil {
+			t.Fatalf("add asset: %v", err)
+		}
+		_, err := sourceuc.NewSupersedeSourceAsset(repo, fixedClock).SupersedeAsset(ctx, inbound.SupersedeSourceAssetInput{
+			Actor:    otherActor,
+			SourceID: "src-1",
+			AssetID:  "asset-1",
+		})
+		if customerrors.CodeOf(err) != "reference_source_not_found" {
+			t.Fatalf("error = %v", err)
+		}
+	})
 }

@@ -83,6 +83,18 @@ SELECT id, title, source_type, authors, edition, publication_year, publisher, ur
 
 const countReferenceSourcesSQL = `SELECT count(*) FROM reference_sources`
 
+const selectReferenceSourcePageByOwnerSQL = `
+SELECT id, title, source_type, authors, edition, publication_year, publisher, url,
+       version_label, isbn, language, access_policy, allow_processing, allow_quotation,
+       allow_redistribution, max_excerpt_chars, rights_holder, license_note, owner_id,
+       status, version, created_at, updated_at
+  FROM reference_sources
+ WHERE owner_id = $1
+ ORDER BY created_at DESC, id
+ LIMIT $2 OFFSET $3`
+
+const countReferenceSourcesByOwnerSQL = `SELECT count(*) FROM reference_sources WHERE owner_id = $1`
+
 const deleteReferenceSourceAssetsSQL = `DELETE FROM reference_source_assets WHERE source_id = $1`
 
 const insertReferenceSourceAssetSQL = `
@@ -240,8 +252,18 @@ func (r *ReferenceSourceRepository) List(ctx context.Context, filter outbound.Re
 
 	items := make([]*domainreferencesource.ReferenceSource, 0, filter.Limit)
 	total := 0
+	pageSQL := selectReferenceSourcePageSQL
+	pageArgs := []any{filter.Limit, filter.Offset}
+	countSQL := countReferenceSourcesSQL
+	countArgs := []any{}
+	if filter.OwnerID != "" {
+		pageSQL = selectReferenceSourcePageByOwnerSQL
+		pageArgs = []any{filter.OwnerID, filter.Limit, filter.Offset}
+		countSQL = countReferenceSourcesByOwnerSQL
+		countArgs = []any{filter.OwnerID}
+	}
 	err := r.readTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, selectReferenceSourcePageSQL, filter.Limit, filter.Offset)
+		rows, err := tx.Query(ctx, pageSQL, pageArgs...)
 		if err != nil {
 			return fmt.Errorf("postgres: select reference source page: %w", err)
 		}
@@ -260,7 +282,7 @@ func (r *ReferenceSourceRepository) List(ctx context.Context, filter outbound.Re
 		}
 		rows.Close()
 
-		if err := tx.QueryRow(ctx, countReferenceSourcesSQL).Scan(&total); err != nil {
+		if err := tx.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
 			return fmt.Errorf("postgres: count reference sources: %w", err)
 		}
 		if len(page) == 0 {

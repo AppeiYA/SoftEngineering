@@ -23,6 +23,12 @@ import (
 
 var testBase = time.Date(2026, time.December, 12, 10, 0, 0, 0, time.UTC)
 
+// testActor owns the source that every test fixture builds.
+var testActor = inbound.Identity{UserID: "owner-1"}
+
+// otherActor is a second author who must never reach the first author's data.
+var otherActor = inbound.Identity{UserID: "owner-2"}
+
 type fakeSourceRepo struct {
 	sources map[string]outbound.StoredReferenceSource
 	err     error
@@ -331,7 +337,7 @@ func TestStartCreatesPendingExtractionAndEnqueues(t *testing.T) {
 	queue := newFakeQueue()
 
 	start := sourceextractionuc.NewStart(sources, extractions, &fakeIDs{next: "ext-1"}, queue, func() time.Time { return testBase })
-	view, err := start.Start(ctx, inbound.StartSourceExtractionInput{SourceID: "src-1", AssetID: "asset-1"})
+	view, err := start.Start(ctx, inbound.StartSourceExtractionInput{Actor: testActor, SourceID: "src-1", AssetID: "asset-1"})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -368,7 +374,7 @@ func TestStartRejectsProcessingDisabled(t *testing.T) {
 	sources.put(newTestSource(t, false))
 	start := sourceextractionuc.NewStart(sources, newFakeExtractionRepo(), &fakeIDs{next: "ext-1"}, newFakeQueue(), func() time.Time { return testBase })
 
-	_, err := start.Start(context.Background(), inbound.StartSourceExtractionInput{SourceID: "src-1", AssetID: "asset-1"})
+	_, err := start.Start(context.Background(), inbound.StartSourceExtractionInput{Actor: testActor, SourceID: "src-1", AssetID: "asset-1"})
 	if customerrors.CodeOf(err) != "reference_source_processing_not_allowed" {
 		t.Fatalf("error = %v", err)
 	}
@@ -392,7 +398,7 @@ func TestProcessSucceedsAndStoresArtifact(t *testing.T) {
 	}}
 	process := sourceextractionuc.NewProcess(sources, extractions, files, extractor, func() time.Time { return testBase.Add(time.Minute) })
 
-	view, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{ExtractionID: "ext-1"})
+	view, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{Actor: testActor, ExtractionID: "ext-1"})
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
@@ -430,7 +436,7 @@ func TestProcessSucceedsAndStoresArtifact(t *testing.T) {
 	}
 
 	// A second call must not open the source again or change a terminal state.
-	again, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{ExtractionID: "ext-1"})
+	again, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{Actor: testActor, ExtractionID: "ext-1"})
 	if err != nil {
 		t.Fatalf("process again: %v", err)
 	}
@@ -450,7 +456,7 @@ func TestProcessRecordsExtractorFailure(t *testing.T) {
 	extractor := &fakeExtractor{err: errors.New("parser exploded")}
 	process := sourceextractionuc.NewProcess(sources, extractions, files, extractor, func() time.Time { return testBase.Add(time.Minute) })
 
-	view, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{ExtractionID: "ext-1"})
+	view, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{Actor: testActor, ExtractionID: "ext-1"})
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
@@ -482,7 +488,7 @@ func TestProcessRejectsChangedChecksum(t *testing.T) {
 	extractions.put(extraction)
 
 	process := sourceextractionuc.NewProcess(sources, extractions, newFakeFileStorage(), &fakeExtractor{}, func() time.Time { return testBase.Add(time.Minute) })
-	view, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{ExtractionID: "ext-1"})
+	view, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{Actor: testActor, ExtractionID: "ext-1"})
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
@@ -493,6 +499,8 @@ func TestProcessRejectsChangedChecksum(t *testing.T) {
 
 func TestGetAndList(t *testing.T) {
 	ctx := context.Background()
+	sources := newFakeSourceRepo()
+	sources.put(newTestSource(t, true))
 	extractions := newFakeExtractionRepo()
 	extractions.put(newPendingExtraction(t))
 	second := newPendingExtraction(t)
@@ -506,8 +514,8 @@ func TestGetAndList(t *testing.T) {
 	}
 	extractions.put(second)
 
-	get := sourceextractionuc.NewGet(extractions)
-	view, err := get.Get(ctx, inbound.GetSourceExtractionInput{ExtractionID: "ext-1"})
+	get := sourceextractionuc.NewGet(extractions, sources)
+	view, err := get.Get(ctx, inbound.GetSourceExtractionInput{Actor: testActor, ExtractionID: "ext-1"})
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -515,8 +523,8 @@ func TestGetAndList(t *testing.T) {
 		t.Fatalf("view = %+v", view)
 	}
 
-	list := sourceextractionuc.NewList(extractions)
-	page, err := list.List(ctx, inbound.ListSourceExtractionsInput{SourceID: "src-1", Page: 2, PageSize: 500})
+	list := sourceextractionuc.NewList(extractions, sources)
+	page, err := list.List(ctx, inbound.ListSourceExtractionsInput{Actor: testActor, SourceID: "src-1", Page: 2, PageSize: 500})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -576,4 +584,65 @@ func mustExtractionID(t *testing.T, raw string) domainsourceextraction.ID {
 		t.Fatalf("extraction id %q: %v", raw, err)
 	}
 	return id
+}
+
+func TestExtractionOperationsRejectOtherOwner(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("start", func(t *testing.T) {
+		sources := newFakeSourceRepo()
+		sources.put(newTestSource(t, true))
+		queue := newFakeQueue()
+		start := sourceextractionuc.NewStart(sources, newFakeExtractionRepo(), &fakeIDs{next: "ext-1"}, queue, func() time.Time { return testBase })
+
+		_, err := start.Start(ctx, inbound.StartSourceExtractionInput{Actor: otherActor, SourceID: "src-1", AssetID: "asset-1"})
+		if customerrors.CodeOf(err) != "reference_source_not_found" || customerrors.KindOf(err) != customerrors.KindNotFound {
+			t.Fatalf("error = %v", err)
+		}
+		if len(queue.enqueued) != 0 {
+			t.Fatalf("enqueued = %d, want 0", len(queue.enqueued))
+		}
+	})
+
+	t.Run("get", func(t *testing.T) {
+		sources := newFakeSourceRepo()
+		sources.put(newTestSource(t, true))
+		extractions := newFakeExtractionRepo()
+		extractions.put(newPendingExtraction(t))
+
+		_, err := sourceextractionuc.NewGet(extractions, sources).Get(ctx, inbound.GetSourceExtractionInput{Actor: otherActor, ExtractionID: "ext-1"})
+		if customerrors.CodeOf(err) != "source_extraction_not_found" || customerrors.KindOf(err) != customerrors.KindNotFound {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("list", func(t *testing.T) {
+		sources := newFakeSourceRepo()
+		sources.put(newTestSource(t, true))
+		extractions := newFakeExtractionRepo()
+		extractions.put(newPendingExtraction(t))
+
+		_, err := sourceextractionuc.NewList(extractions, sources).List(ctx, inbound.ListSourceExtractionsInput{Actor: otherActor, SourceID: "src-1"})
+		if customerrors.CodeOf(err) != "reference_source_not_found" {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("process", func(t *testing.T) {
+		sources := newFakeSourceRepo()
+		sources.put(newTestSource(t, true))
+		extractions := newFakeExtractionRepo()
+		extractions.put(newPendingExtraction(t))
+		files := newFakeFileStorage()
+		files.files["sources/asset-1.txt"] = []byte("content")
+
+		process := sourceextractionuc.NewProcess(sources, extractions, files, &fakeExtractor{}, func() time.Time { return testBase.Add(time.Minute) })
+		_, err := process.Process(ctx, inbound.ProcessSourceExtractionInput{Actor: otherActor, ExtractionID: "ext-1"})
+		if customerrors.CodeOf(err) != "source_extraction_not_found" {
+			t.Fatalf("error = %v", err)
+		}
+		if files.opens != 0 {
+			t.Fatalf("opens = %d, want 0", files.opens)
+		}
+	})
 }
