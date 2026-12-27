@@ -28,7 +28,7 @@ func (u *ArchiveSource) Archive(ctx context.Context, in inbound.ArchiveReference
 	if err != nil {
 		return inbound.ReferenceSourceView{}, err
 	}
-	stored, err := loadSource(ctx, u.repo, id.String())
+	stored, err := loadSource(ctx, u.repo, id.String(), in.Actor)
 	if err != nil {
 		return inbound.ReferenceSourceView{}, err
 	}

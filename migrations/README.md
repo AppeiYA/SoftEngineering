@@ -26,8 +26,10 @@ go run ./cmd/migrate version
 go run ./cmd/migrate down 1
 ```
 
-Migrations do not run when the API starts. Run them as their own step, before
-the new binary serves traffic.
+Migrations do not run when the API or the worker starts. Run them as their own
+step, before the new binary serves traffic. The worker command
+(`go run ./cmd/worker`) needs the same `DATABASE_URL` and `FILE_STORAGE_DIR` as
+the api command.
 
 The PostgreSQL integration tests in `tests/integration` also apply these
 files. The suite starts `postgres:16-alpine` with Testcontainers, so Docker

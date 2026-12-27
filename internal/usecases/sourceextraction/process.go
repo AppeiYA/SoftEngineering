@@ -60,6 +60,13 @@ func (u *Process) Process(ctx context.Context, in inbound.ProcessSourceExtractio
 	if err != nil {
 		return inbound.SourceExtractionView{}, err
 	}
+	// The worker runs as a trusted background job and passes no actor. A
+	// request from a user must own the source, even for a terminal extraction.
+	if in.Actor.UserID != "" {
+		if err := requireExtractionOwner(ctx, u.sources, stored.Extraction, in.Actor); err != nil {
+			return inbound.SourceExtractionView{}, err
+		}
+	}
 	if stored.Extraction.IsTerminal() {
 		return extractionView(stored.Extraction, true), nil
 	}

@@ -2,26 +2,34 @@ package inbound
 
 import "time"
 
-// StartSourceExtractionInput starts one extraction for one exact asset.
+// StartSourceExtractionInput starts one extraction for one exact asset. Only
+// the owner of the source may start one.
 type StartSourceExtractionInput struct {
+	Actor    Identity
 	SourceID string
 	AssetID  string
 }
 
-// GetSourceExtractionInput asks for one extraction.
+// GetSourceExtractionInput asks for one extraction. Only the owner of its
+// source may read it.
 type GetSourceExtractionInput struct {
+	Actor        Identity
 	ExtractionID string
 }
 
 // ListSourceExtractionsInput asks for one page of extractions of a source.
 type ListSourceExtractionsInput struct {
+	Actor    Identity
 	SourceID string
 	Page     int
 	PageSize int
 }
 
-// ProcessSourceExtractionInput is the worker command for one extraction.
+// ProcessSourceExtractionInput is the command for one extraction attempt. The
+// worker passes the owner of the source; an empty Actor skips the owner check
+// only for a trusted background job.
 type ProcessSourceExtractionInput struct {
+	Actor        Identity
 	ExtractionID string
 }
 

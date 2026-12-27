@@ -75,10 +75,67 @@ const countLessonsByCourseChapterSQL = `SELECT count(*) FROM lessons WHERE cours
 const selectChapterCourseSQL = `SELECT course_id FROM course_chapters WHERE id = $1 ORDER BY course_id`
 const selectLessonCourseIDSQL = `SELECT course_id FROM lessons WHERE id = $1`
 
-const deleteContentBlocksSQL = `DELETE FROM content_blocks WHERE lesson_id = $1`
-const deleteObjectivesSQL = `DELETE FROM learning_objectives WHERE lesson_id = $1`
-const deleteSectionsSQL = `DELETE FROM lesson_sections WHERE lesson_id = $1`
-const deleteVersionsSQL = `DELETE FROM lesson_versions WHERE lesson_id = $1`
+// Update reconciles the child rows of a lesson instead of deleting and
+// reinserting them. Rows are matched by their natural keys, kept rows update
+// their fields in place, new rows are inserted and only removed rows are
+// deleted. Position columns are unique per parent, so every stage first moves
+// the stored positions above every final position.
+const lessonPositionOffset = 1_000_000
+
+const selectVersionNumbersSQL = `SELECT version_number FROM lesson_versions WHERE lesson_id = $1`
+const deleteVersionSQL = `DELETE FROM lesson_versions WHERE lesson_id = $1 AND version_number = $2`
+
+const upsertVersionSQL = `
+INSERT INTO lesson_versions (lesson_id, version_number, title, introduction, status, rejection_reason, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (lesson_id, version_number) DO UPDATE
+   SET title = EXCLUDED.title,
+       introduction = EXCLUDED.introduction,
+       status = EXCLUDED.status,
+       rejection_reason = EXCLUDED.rejection_reason,
+       updated_at = EXCLUDED.updated_at`
+
+const selectObjectiveIDsSQL = `SELECT version_number, id FROM learning_objectives WHERE lesson_id = $1`
+const deleteObjectiveSQL = `DELETE FROM learning_objectives WHERE lesson_id = $1 AND version_number = $2 AND id = $3`
+const offsetObjectivePositionsSQL = `UPDATE learning_objectives SET position = position + $2 WHERE lesson_id = $1`
+
+const upsertObjectiveSQL = `
+INSERT INTO learning_objectives (lesson_id, version_number, id, description, cognitive_level, position)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (lesson_id, version_number, id) DO UPDATE
+   SET description = EXCLUDED.description,
+       cognitive_level = EXCLUDED.cognitive_level,
+       position = EXCLUDED.position`
+
+const selectSectionIDsSQL = `SELECT version_number, id FROM lesson_sections WHERE lesson_id = $1`
+const deleteSectionSQL = `DELETE FROM lesson_sections WHERE lesson_id = $1 AND version_number = $2 AND id = $3`
+const offsetSectionPositionsSQL = `UPDATE lesson_sections SET position = position + $2 WHERE lesson_id = $1`
+
+const upsertSectionSQL = `
+INSERT INTO lesson_sections (lesson_id, version_number, id, title, position)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (lesson_id, version_number, id) DO UPDATE
+   SET title = EXCLUDED.title,
+       position = EXCLUDED.position`
+
+const selectBlockIDsSQL = `SELECT version_number, id FROM content_blocks WHERE lesson_id = $1`
+const deleteBlockSQL = `DELETE FROM content_blocks WHERE lesson_id = $1 AND version_number = $2 AND id = $3`
+const offsetBlockPositionsSQL = `UPDATE content_blocks SET position = position + $2 WHERE lesson_id = $1`
+
+const upsertBlockSQL = `
+INSERT INTO content_blocks (
+	lesson_id, version_number, section_id, id, block_type, content, position,
+	metadata_language, metadata_caption, metadata_alt_text, metadata_format
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (lesson_id, version_number, id) DO UPDATE
+   SET section_id = EXCLUDED.section_id,
+       block_type = EXCLUDED.block_type,
+       content = EXCLUDED.content,
+       position = EXCLUDED.position,
+       metadata_language = EXCLUDED.metadata_language,
+       metadata_caption = EXCLUDED.metadata_caption,
+       metadata_alt_text = EXCLUDED.metadata_alt_text,
+       metadata_format = EXCLUDED.metadata_format`
 
 const insertVersionSQL = `
 INSERT INTO lesson_versions (lesson_id, version_number, title, introduction, status, rejection_reason, created_at, updated_at)
@@ -174,10 +231,12 @@ func (r *LessonRepository) Create(ctx context.Context, l *domainlesson.Lesson) e
 	})
 }
 
-// Update replaces the lesson and its nested records in one transaction, but
-// only while the stored version equals stored.Version. A missing lesson
-// returns outbound.ErrLessonNotFound; a newer stored version returns
-// outbound.ErrLessonConflict and leaves the stored rows unchanged.
+// Update writes the lesson and reconciles its nested records in one
+// transaction, but only while the stored version equals stored.Version. Kept
+// rows update their fields in place; only removed rows are deleted, so tables
+// that reference a lesson version, section or block keep their foreign keys. A
+// missing lesson returns outbound.ErrLessonNotFound; a newer stored version
+// returns outbound.ErrLessonConflict and leaves the stored rows unchanged.
 func (r *LessonRepository) Update(ctx context.Context, stored outbound.StoredLesson) error {
 	if stored.Lesson == nil {
 		return errors.New("postgres: update needs a lesson")
@@ -218,10 +277,7 @@ func (r *LessonRepository) Update(ctx context.Context, stored outbound.StoredLes
 			return outbound.ErrLessonConflict
 		}
 
-		if err := deleteLessonChildren(ctx, tx, id); err != nil {
-			return err
-		}
-		return insertLessonAggregate(ctx, tx, l)
+		return reconcileLessonChildren(ctx, tx, l)
 	})
 }
 
@@ -454,19 +510,203 @@ func resolveCourseID(ctx context.Context, tx pgx.Tx, chapterID, lessonID string)
 	}
 }
 
-func deleteLessonChildren(ctx context.Context, tx pgx.Tx, lessonID string) error {
-	if _, err := tx.Exec(ctx, deleteContentBlocksSQL, lessonID); err != nil {
-		return fmt.Errorf("postgres: delete content blocks of lesson %q: %w", lessonID, err)
+type childKey struct {
+	versionNumber int
+	id            string
+}
+
+// queryChildKeys reads a (version_number, id) key column pair of one lesson.
+func queryChildKeys(ctx context.Context, tx pgx.Tx, query, lessonID string) ([]childKey, error) {
+	rows, err := tx.Query(ctx, query, lessonID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: read child keys of lesson %q: %w", lessonID, err)
 	}
-	if _, err := tx.Exec(ctx, deleteObjectivesSQL, lessonID); err != nil {
-		return fmt.Errorf("postgres: delete learning objectives of lesson %q: %w", lessonID, err)
+	defer rows.Close()
+
+	keys := make([]childKey, 0)
+	for rows.Next() {
+		var key childKey
+		if err := rows.Scan(&key.versionNumber, &key.id); err != nil {
+			return nil, fmt.Errorf("postgres: scan child key of lesson %q: %w", lessonID, err)
+		}
+		keys = append(keys, key)
 	}
-	if _, err := tx.Exec(ctx, deleteSectionsSQL, lessonID); err != nil {
-		return fmt.Errorf("postgres: delete sections of lesson %q: %w", lessonID, err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read child keys of lesson %q: %w", lessonID, err)
 	}
-	if _, err := tx.Exec(ctx, deleteVersionsSQL, lessonID); err != nil {
-		return fmt.Errorf("postgres: delete versions of lesson %q: %w", lessonID, err)
+	return keys, nil
+}
+
+// reconcileLessonChildren writes the child rows of a loaded lesson: kept rows
+// keep their identity, new rows are inserted and rows no longer present in the
+// aggregate are deleted. Other tables that reference lesson versions, sections
+// or blocks therefore keep their foreign keys.
+func reconcileLessonChildren(ctx context.Context, tx pgx.Tx, l *domainlesson.Lesson) error {
+	lessonID := l.ID().String()
+
+	wantedVersions := make(map[int]bool, len(l.Versions()))
+	for _, v := range l.Versions() {
+		wantedVersions[v.Number().Int()] = true
 	}
+
+	// Removed versions go first. Their objectives, sections and blocks are
+	// removed by the ON DELETE CASCADE of the version foreign keys.
+	rows, err := tx.Query(ctx, selectVersionNumbersSQL, lessonID)
+	if err != nil {
+		return fmt.Errorf("postgres: read versions of lesson %q: %w", lessonID, err)
+	}
+	storedVersions := make([]int, 0)
+	for rows.Next() {
+		var number int
+		if err := rows.Scan(&number); err != nil {
+			rows.Close()
+			return fmt.Errorf("postgres: scan version of lesson %q: %w", lessonID, err)
+		}
+		storedVersions = append(storedVersions, number)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("postgres: read versions of lesson %q: %w", lessonID, err)
+	}
+	rows.Close()
+	for _, number := range storedVersions {
+		if wantedVersions[number] {
+			continue
+		}
+		if _, err := tx.Exec(ctx, deleteVersionSQL, lessonID, number); err != nil {
+			return fmt.Errorf("postgres: delete lesson %q version %d: %w", lessonID, number, err)
+		}
+	}
+	for _, v := range l.Versions() {
+		reason := ""
+		if !v.RejectionReason().IsZero() {
+			reason = v.RejectionReason().String()
+		}
+		if _, err := tx.Exec(ctx, upsertVersionSQL,
+			lessonID,
+			v.Number().Int(),
+			v.Title().String(),
+			v.Introduction().String(),
+			string(v.Status()),
+			reason,
+			v.CreatedAt(),
+			v.UpdatedAt(),
+		); err != nil {
+			return fmt.Errorf("postgres: upsert lesson %q version %d: %w", lessonID, v.Number().Int(), err)
+		}
+	}
+
+	// Sections are written before blocks, because a block points at a section.
+	// Removed sections are deleted after the blocks, so a block that moved to
+	// another section is not removed by the cascade.
+	if _, err := tx.Exec(ctx, offsetSectionPositionsSQL, lessonID, lessonPositionOffset); err != nil {
+		return fmt.Errorf("postgres: move section positions of lesson %q: %w", lessonID, err)
+	}
+	wantedSections := make(map[childKey]bool)
+	for _, v := range l.Versions() {
+		for _, s := range v.Sections() {
+			key := childKey{versionNumber: v.Number().Int(), id: s.ID().String()}
+			wantedSections[key] = true
+			if _, err := tx.Exec(ctx, upsertSectionSQL,
+				lessonID,
+				key.versionNumber,
+				key.id,
+				s.Title().String(),
+				s.Position().Int(),
+			); err != nil {
+				return fmt.Errorf("postgres: upsert lesson %q version %d section %q: %w", lessonID, key.versionNumber, key.id, err)
+			}
+		}
+	}
+
+	if _, err := tx.Exec(ctx, offsetBlockPositionsSQL, lessonID, lessonPositionOffset); err != nil {
+		return fmt.Errorf("postgres: move block positions of lesson %q: %w", lessonID, err)
+	}
+	wantedBlocks := make(map[childKey]bool)
+	for _, v := range l.Versions() {
+		for _, s := range v.Sections() {
+			for _, b := range s.Blocks() {
+				key := childKey{versionNumber: v.Number().Int(), id: b.ID().String()}
+				wantedBlocks[key] = true
+				m := b.Metadata()
+				if _, err := tx.Exec(ctx, upsertBlockSQL,
+					lessonID,
+					key.versionNumber,
+					s.ID().String(),
+					key.id,
+					string(b.Type()),
+					b.Content().String(),
+					b.Position().Int(),
+					m.Language(),
+					m.Caption(),
+					m.AltText(),
+					m.Format(),
+				); err != nil {
+					return fmt.Errorf("postgres: upsert lesson %q version %d block %q: %w", lessonID, key.versionNumber, key.id, err)
+				}
+			}
+		}
+	}
+
+	storedBlocks, err := queryChildKeys(ctx, tx, selectBlockIDsSQL, lessonID)
+	if err != nil {
+		return err
+	}
+	for _, key := range storedBlocks {
+		if wantedBlocks[key] {
+			continue
+		}
+		if _, err := tx.Exec(ctx, deleteBlockSQL, lessonID, key.versionNumber, key.id); err != nil {
+			return fmt.Errorf("postgres: delete lesson %q version %d block %q: %w", lessonID, key.versionNumber, key.id, err)
+		}
+	}
+
+	storedSections, err := queryChildKeys(ctx, tx, selectSectionIDsSQL, lessonID)
+	if err != nil {
+		return err
+	}
+	for _, key := range storedSections {
+		if wantedSections[key] {
+			continue
+		}
+		if _, err := tx.Exec(ctx, deleteSectionSQL, lessonID, key.versionNumber, key.id); err != nil {
+			return fmt.Errorf("postgres: delete lesson %q version %d section %q: %w", lessonID, key.versionNumber, key.id, err)
+		}
+	}
+
+	if _, err := tx.Exec(ctx, offsetObjectivePositionsSQL, lessonID, lessonPositionOffset); err != nil {
+		return fmt.Errorf("postgres: move objective positions of lesson %q: %w", lessonID, err)
+	}
+	wantedObjectives := make(map[childKey]bool)
+	for _, v := range l.Versions() {
+		for i, o := range v.Objectives() {
+			key := childKey{versionNumber: v.Number().Int(), id: o.ID().String()}
+			wantedObjectives[key] = true
+			if _, err := tx.Exec(ctx, upsertObjectiveSQL,
+				lessonID,
+				key.versionNumber,
+				key.id,
+				o.Description().String(),
+				string(o.Level()),
+				i+1,
+			); err != nil {
+				return fmt.Errorf("postgres: upsert lesson %q version %d objective %q: %w", lessonID, key.versionNumber, key.id, err)
+			}
+		}
+	}
+	storedObjectives, err := queryChildKeys(ctx, tx, selectObjectiveIDsSQL, lessonID)
+	if err != nil {
+		return err
+	}
+	for _, key := range storedObjectives {
+		if wantedObjectives[key] {
+			continue
+		}
+		if _, err := tx.Exec(ctx, deleteObjectiveSQL, lessonID, key.versionNumber, key.id); err != nil {
+			return fmt.Errorf("postgres: delete lesson %q version %d objective %q: %w", lessonID, key.versionNumber, key.id, err)
+		}
+	}
+
 	return nil
 }
 

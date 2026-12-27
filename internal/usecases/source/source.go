@@ -72,7 +72,10 @@ func parseDescription(
 	}, nil
 }
 
-func loadSource(ctx context.Context, repo outbound.ReferenceSourceRepository, rawID string) (outbound.StoredReferenceSource, error) {
+func loadSource(ctx context.Context, repo outbound.ReferenceSourceRepository, rawID string, actor inbound.Identity) (outbound.StoredReferenceSource, error) {
+	if actor.UserID == "" {
+		return outbound.StoredReferenceSource{}, customerrors.Unauthorized("authentication_required", "authentication is required")
+	}
 	id, err := domainreferencesource.NewID(rawID)
 	if err != nil {
 		return outbound.StoredReferenceSource{}, err
@@ -80,14 +83,25 @@ func loadSource(ctx context.Context, repo outbound.ReferenceSourceRepository, ra
 	stored, err := repo.FindByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, outbound.ErrReferenceSourceNotFound) {
-			return outbound.StoredReferenceSource{}, customerrors.NotFound("reference_source_not_found", "reference source was not found")
+			return outbound.StoredReferenceSource{}, notFound()
 		}
 		return outbound.StoredReferenceSource{}, customerrors.Wrap(err, customerrors.KindInternal, "reference_source_load_failed", "reference source could not be loaded")
 	}
-	if stored.Source == nil {
-		return outbound.StoredReferenceSource{}, customerrors.NotFound("reference_source_not_found", "reference source was not found")
+	if stored.Source == nil || !ownedBy(stored.Source, actor) {
+		return outbound.StoredReferenceSource{}, notFound()
 	}
 	return stored, nil
+}
+
+// ownedBy reports whether the caller owns the source. A source that belongs to
+// another user is reported as not found, so the API does not reveal that it
+// exists.
+func ownedBy(source *domainreferencesource.ReferenceSource, actor inbound.Identity) bool {
+	return source.OwnerID() != "" && source.OwnerID() == actor.UserID
+}
+
+func notFound() error {
+	return customerrors.NotFound("reference_source_not_found", "reference source was not found")
 }
 
 func saveSource(ctx context.Context, repo outbound.ReferenceSourceRepository, stored outbound.StoredReferenceSource) error {

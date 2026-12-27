@@ -229,6 +229,9 @@ func newCourseTestServer(t *testing.T, f *fakeCoursePorts, env config.Environmen
 		Courses:       newTestCourseHandler(t, f),
 		PublicLessons: newTestPublicLessonHandler(t),
 		Lessons:       newTestLessonHandler(t),
+		Sources:       newTestSourceHandler(t),
+		Extractions:   newTestExtractionHandler(t),
+		Analyses:      newTestAnalysisHandler(t),
 		Logger:        testLogger(),
 	}
 
@@ -849,6 +852,9 @@ func TestStartupFailsWithoutAuthentication(t *testing.T) {
 				Courses:       handler,
 				PublicLessons: newTestPublicLessonHandler(t),
 				Lessons:       newTestLessonHandler(t),
+				Sources:       newTestSourceHandler(t),
+				Extractions:   newTestExtractionHandler(t),
+				Analyses:      newTestAnalysisHandler(t),
 				Logger:        testLogger(),
 			})
 			if err == nil {

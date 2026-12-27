@@ -91,7 +91,7 @@ func (u *Complete) Complete(ctx context.Context, in inbound.AICompletionInput) (
 	if modelID == "" {
 		modelID = u.modelID
 	}
-	if provider == "" || modelID == "" {
+	if u.model == nil || provider == "" || modelID == "" {
 		return inbound.AICompletionResult{}, customerrors.Unavailable("ai_not_configured", "the language model provider and model are not configured")
 	}
 

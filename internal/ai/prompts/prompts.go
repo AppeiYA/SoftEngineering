@@ -50,6 +50,20 @@ var registry = map[string]map[int]Prompt{
 			UserTemplate: "Lesson title: {{lesson_title}}\n\nPublished lesson content:\n{{lesson_content}}\n\nStudent question:\n{{student_question}}",
 		},
 	},
+	"source_analysis": {
+		1: {
+			ID:      "source_analysis",
+			Version: 1,
+			Purpose: "source_analysis",
+			System: "You analyse reference material for software engineering curriculum authoring. " +
+				"Return only JSON that matches the given schema. " +
+				"Write findings in your own words. Do not copy long passages from the source. " +
+				"Each evidence item must reference one extraction id and one segment id that were given to you. " +
+				"Never invent segment ids or facts that the segments do not support.",
+			UserTemplate: "Reference segments:\n{{segments}}\n\n" +
+				"Return findings and evidence for a curriculum author.",
+		},
+	},
 	"exercise_grade": {
 		1: {
 			ID:      "exercise_grade",

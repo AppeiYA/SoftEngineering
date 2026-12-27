@@ -9,22 +9,26 @@ import (
 	"github.com/seplatform/backend/internal/shared/customerrors"
 )
 
-// List returns one page of a source's extractions.
+// List returns one page of the caller's own source's extractions.
 type List struct {
-	repo outbound.SourceExtractionRepository
+	repo    outbound.SourceExtractionRepository
+	sources outbound.ReferenceSourceRepository
 }
 
 var _ inbound.SourceExtractionLister = (*List)(nil)
 
 // NewList builds the use case.
-func NewList(repo outbound.SourceExtractionRepository) *List {
-	return &List{repo: repo}
+func NewList(repo outbound.SourceExtractionRepository, sources outbound.ReferenceSourceRepository) *List {
+	return &List{repo: repo, sources: sources}
 }
 
 // List applies paging defaults, loads one page and maps it to list items.
 func (u *List) List(ctx context.Context, in inbound.ListSourceExtractionsInput) (inbound.SourceExtractionList, error) {
 	sourceID, err := domainsourceextraction.NewSourceID(in.SourceID)
 	if err != nil {
+		return inbound.SourceExtractionList{}, err
+	}
+	if err := requireOwnedSource(ctx, u.sources, in.SourceID, in.Actor); err != nil {
 		return inbound.SourceExtractionList{}, err
 	}
 	page, pageSize := paging(in.Page, in.PageSize)

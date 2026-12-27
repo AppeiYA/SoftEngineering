@@ -59,6 +59,11 @@ func (u *Start) Start(ctx context.Context, in inbound.StartSourceExtractionInput
 		return inbound.SourceExtractionView{}, customerrors.NotFound("reference_source_not_found", "reference source was not found")
 	}
 	source := stored.Source
+	// Only the owner may start an extraction. Another owner's source is
+	// reported as not found.
+	if source.OwnerID() == "" || source.OwnerID() != in.Actor.UserID {
+		return inbound.SourceExtractionView{}, customerrors.NotFound("reference_source_not_found", "reference source was not found")
+	}
 	if source.IsArchived() {
 		return inbound.SourceExtractionView{}, customerrors.Conflict("reference_source_archived", "an archived reference source cannot be extracted")
 	}

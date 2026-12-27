@@ -15,7 +15,8 @@ func encodeExtractionJob(extractionID string) ([]byte, error) {
 	return json.Marshal(extractionJobPayload{ExtractionID: extractionID})
 }
 
-func decodeExtractionJob(payload []byte) (string, error) {
+// DecodeExtractionJob reads the extraction id from one queue payload.
+func DecodeExtractionJob(payload []byte) (string, error) {
 	var body extractionJobPayload
 	if err := json.Unmarshal(payload, &body); err != nil {
 		return "", err
