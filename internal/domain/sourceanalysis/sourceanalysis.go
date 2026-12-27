@@ -408,9 +408,6 @@ func (a *Analysis) MarkRunning(at time.Time) error {
 	if a.status != StatusPending {
 		return customerrors.Conflict("source_analysis_state_conflict", "only a pending analysis can start running")
 	}
-	if at.Before(a.createdAt) {
-		return customerrors.Invalid("source_analysis_time_invalid", "analysis start time is before its creation time")
-	}
 	a.status = StatusRunning
 	a.startedAt = at
 	a.touch(at)
@@ -425,9 +422,6 @@ func (a *Analysis) Fail(reason string, at time.Time) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > maxFailureRunes {
 		return customerrors.Invalid("source_analysis_failure_invalid", "analysis failure reason must be 1 to 2000 characters")
-	}
-	if at.Before(a.createdAt) {
-		return customerrors.Invalid("source_analysis_time_invalid", "analysis finish time is before its creation time")
 	}
 	a.status = StatusFailed
 	a.failureReason = reason
@@ -449,9 +443,6 @@ func (a *Analysis) Succeed(findings []Finding, evidence []Evidence, provider, mo
 	}
 	if model == "" || utf8.RuneCountInString(model) > maxModelRunes {
 		return customerrors.Invalid("source_analysis_model_invalid", "analysis model must be 1 to 200 characters")
-	}
-	if at.Before(a.createdAt) {
-		return customerrors.Invalid("source_analysis_time_invalid", "analysis finish time is before its creation time")
 	}
 	findingIDs := make(map[string]bool, len(findings))
 	for _, f := range findings {

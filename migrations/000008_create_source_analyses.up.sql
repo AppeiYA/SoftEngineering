@@ -37,8 +37,6 @@ CREATE TABLE source_analyses (
     CONSTRAINT source_analyses_version_check CHECK (version >= 1)
 );
 
-CREATE INDEX source_analyses_owner_idx ON source_analyses (owner_id, created_at DESC);
-
 -- The exact extraction set the analysis read, with the snapshot that governed
 -- the analysis. Extractions are superseded, never deleted, so the FK uses
 -- ON DELETE RESTRICT and lost provenance becomes visible.

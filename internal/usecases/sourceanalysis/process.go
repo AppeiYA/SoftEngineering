@@ -110,7 +110,7 @@ func (u *Process) Process(ctx context.Context, in inbound.ProcessSourceAnalysisI
 		return analysisView(stored.Analysis), nil
 	}
 	if stored.Analysis.Status() == domainsourceanalysis.StatusPending {
-		if err := stored.Analysis.MarkRunning(maxTime(u.clock().UTC(), stored.Analysis.CreatedAt())); err != nil {
+		if err := stored.Analysis.MarkRunning(u.clock().UTC()); err != nil {
 			return inbound.SourceAnalysisView{}, err
 		}
 		if err := saveAnalysis(ctx, u.analyses, stored); err != nil {
@@ -188,7 +188,7 @@ func (u *Process) run(ctx context.Context, stored outbound.StoredSourceAnalysis)
 	if model == "" {
 		model = "unknown"
 	}
-	if err := analysis.Succeed(findings, evidence, provider, model, maxTime(u.clock().UTC(), analysis.CreatedAt())); err != nil {
+	if err := analysis.Succeed(findings, evidence, provider, model, u.clock().UTC()); err != nil {
 		return inbound.SourceAnalysisView{}, err
 	}
 	if err := saveAnalysis(ctx, u.analyses, stored); err != nil {
@@ -413,14 +413,11 @@ func (u *Process) buildResult(ctx context.Context, structured []byte, segments [
 
 func (u *Process) recordFailure(ctx context.Context, stored outbound.StoredSourceAnalysis, cause error) (inbound.SourceAnalysisView, error) {
 	analysis := stored.Analysis
-	if analysis.IsTerminal() {
-		return analysisView(analysis), nil
-	}
 	reason := truncateRunes(cause.Error(), maxFailureRunes)
 	if reason == "" {
 		reason = "source analysis failed"
 	}
-	if err := analysis.Fail(reason, maxTime(u.clock().UTC(), analysis.CreatedAt())); err != nil {
+	if err := analysis.Fail(reason, u.clock().UTC()); err != nil {
 		return inbound.SourceAnalysisView{}, customerrors.Wrap(err, customerrors.KindConflict, "source_analysis_failure_conflict", "source analysis could not record the failure")
 	}
 	if err := saveAnalysis(ctx, u.analyses, stored); err != nil {

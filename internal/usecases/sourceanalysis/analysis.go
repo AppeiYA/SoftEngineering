@@ -13,8 +13,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
-	"time"
 
 	domainreferencesource "github.com/seplatform/backend/internal/domain/referencesource"
 	domainsourceanalysis "github.com/seplatform/backend/internal/domain/sourceanalysis"
@@ -125,20 +125,8 @@ func fingerprint(refs []domainsourceanalysis.ExtractionRef, promptID string, pro
 		}, "|"))
 	}
 	sort.Strings(parts)
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\n") + "\n" + promptID + "#" + itoa(promptVersion)))
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n") + "\n" + promptID + "#" + strconv.Itoa(promptVersion)))
 	return hex.EncodeToString(sum[:])
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	digits := make([]byte, 0, 10)
-	for n > 0 {
-		digits = append([]byte{byte('0' + n%10)}, digits...)
-		n /= 10
-	}
-	return string(digits)
 }
 
 func paging(page, pageSize int) (int, int) {
@@ -243,11 +231,4 @@ func analysisListItem(analysis *domainsourceanalysis.Analysis) inbound.SourceAna
 		CreatedAt:     analysis.CreatedAt(),
 		UpdatedAt:     analysis.UpdatedAt(),
 	}
-}
-
-func maxTime(a, b time.Time) time.Time {
-	if a.After(b) {
-		return a
-	}
-	return b
 }

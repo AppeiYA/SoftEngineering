@@ -115,7 +115,7 @@ func (u *Start) Start(ctx context.Context, in inbound.StartSourceAnalysisInput) 
 // stay pending forever when the queue is unavailable.
 func (u *Start) recordEnqueueFailure(ctx context.Context, analysis *domainsourceanalysis.Analysis, cause error) {
 	reason := "could not enqueue analysis job: " + cause.Error()
-	if err := analysis.Fail(reason, maxTime(u.clock().UTC(), analysis.CreatedAt())); err != nil {
+	if err := analysis.Fail(reason, u.clock().UTC()); err != nil {
 		return
 	}
 	_ = u.analyses.Update(ctx, outbound.StoredSourceAnalysis{Analysis: analysis, Version: 1})
